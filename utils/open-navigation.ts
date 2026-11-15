@@ -1,14 +1,33 @@
-import * as IntentLauncher from 'expo-intent-launcher';
 import * as Location from 'expo-location';
-import { Alert, Linking, Platform } from 'react-native';
+import { Linking } from 'react-native';
 
-const TOMTOM_PACKAGES = ['com.tomtom.gplay.navapp', 'com.tomtom.gplay.navapp.gofleet'];
-
-function formatAddressForNav(address: string): string {
+export function formatAddressForNav(address: string): string {
   return address.replace(/\n/g, ', ').replace(/\s+/g, ' ').trim();
 }
 
-/** Warianty adresu — TomTom i geokoder lepiej trafiają w cel niż przy jednym źle złożonym stringu. */
+/**
+ * Format jak w Google Maps: kropka w ułamku, przecinek między lat i lng.
+ * Np. "51.107885, 17.038538"
+ */
+export function formatGoogleMapsCoords(latitude: number, longitude: number): string {
+  const lat = latitude.toFixed(6);
+  const lng = longitude.toFixed(6);
+  return `${lat}, ${lng}`;
+}
+
+export function hasValidCoords(
+  latitude?: number | null,
+  longitude?: number | null,
+): boolean {
+  return (
+    typeof latitude === 'number' &&
+    typeof longitude === 'number' &&
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude)
+  );
+}
+
+/** Warianty adresu — geokoder lepiej trafia w cel niż przy jednym źle złożonym stringu. */
 export function buildAddressNavQueries(address: string): string[] {
   const lines = address
     .split('\n')
@@ -17,9 +36,19 @@ export function buildAddressNavQueries(address: string): string[] {
 
   const queries = new Set<string>();
   const joined = lines.join(', ');
+  const isNetherlands = /nederland|shell nederland|\bNL[- ]?\d/i.test(address);
+  const countrySuffix = isNetherlands ? 'Nederland' : 'Deutschland';
 
   if (joined.length >= 5) queries.add(joined);
   queries.add(formatAddressForNav(address));
+
+  const withoutSiteCode = address
+    .replace(/\bSite Code\s*\d+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (withoutSiteCode.length >= 5) {
+    queries.add(formatAddressForNav(withoutSiteCode));
+  }
 
   if (lines.length >= 3) {
     queries.add(lines.slice(1).join(', '));
@@ -29,20 +58,35 @@ export function buildAddressNavQueries(address: string): string[] {
   }
 
   const plzCityLine = lines.find((l) => /^\d{5}\s+\S/.test(l));
+  const dutchPostcodeLine = lines.find((l) => /^\d{4}\s*[A-Z]{2}\s+\S/i.test(l));
   const streetLine = lines.find(
     (l) =>
       /\d/.test(l) &&
       !/^\d{5}\s/.test(l) &&
+      !/^\d{4}\s*[A-Z]{2}\s/.test(l) &&
       !/^(DE|PL|NL|BE|AT|CZ)[- ]?\d/i.test(l) &&
       l.length > 4,
   );
 
   if (streetLine && plzCityLine) {
     queries.add(`${streetLine}, ${plzCityLine}`);
-    queries.add(`${streetLine}, ${plzCityLine}, Deutschland`);
+    queries.add(`${streetLine}, ${plzCityLine}, ${countrySuffix}`);
   }
   if (plzCityLine) {
-    queries.add(`${plzCityLine}, Deutschland`);
+    queries.add(`${plzCityLine}, ${countrySuffix}`);
+  }
+  if (dutchPostcodeLine) {
+    queries.add(`${dutchPostcodeLine}, Nederland`);
+    if (streetLine) queries.add(`${streetLine}, ${dutchPostcodeLine}, Nederland`);
+  }
+
+  const shellCity = address.match(/\bShell\s+(?:STD\s+|Station\s+)?([A-Za-zäöüÄÖÜß\-]+)/i);
+  if (shellCity?.[1]) {
+    const city = shellCity[1].trim();
+    if (city.length >= 3) {
+      queries.add(`Shell ${city}, ${countrySuffix}`);
+      queries.add(`${city}, ${countrySuffix}`);
+    }
   }
 
   const polishZip = lines.find((l) => /\b\d{2}-\d{3}\b/.test(l));
@@ -56,8 +100,9 @@ export function buildAddressNavQueries(address: string): string[] {
 
 function inferCountryCodes(address: string): string {
   if (/\b\d{2}-\d{3}\b/.test(address)) return 'pl';
+  if (/nederland|shell nederland|\b\d{4}\s*[A-Z]{2}\b/i.test(address)) return 'nl,de,be';
   if (/\b\d{5}\b/.test(address)) return 'de,nl,be,pl,at,cz';
-  return 'de,pl,nl,be,at,cz';
+  return 'de,nl,be,pl,at,cz';
 }
 
 export function openGoogleMaps(address: string): void {
@@ -124,7 +169,7 @@ async function geocodeWithNominatim(
   };
 }
 
-async function resolveCoordinates(address: string): Promise<{ latitude: number; longitude: number } | null> {
+export async function resolveCoordinates(address: string): Promise<{ latitude: number; longitude: number } | null> {
   const queries = buildAddressNavQueries(address);
 
   for (const query of queries) {
@@ -146,120 +191,4 @@ async function resolveCoordinates(address: string): Promise<{ latitude: number; 
   }
 
   return null;
-}
-
-function buildTomTomCoordUrls(latitude: number, longitude: number): string[] {
-  const dest = `${latitude},${longitude}`;
-  return [
-    `tomtomgo://x-callback-url/navigate?destination=${dest}`,
-    `geo:0,0?q=${dest}`,
-    `google.navigation:q=${dest}`,
-  ];
-}
-
-function buildTomTomAddressUrls(query: string): string[] {
-  const encoded = encodeURIComponent(query);
-  return [`geo:0,0?q=${encoded}`, `google.navigation:q=${encoded}`];
-}
-
-async function tryStartAndroidIntent(data: string, packageName?: string): Promise<boolean> {
-  try {
-    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-      data,
-      ...(packageName ? { packageName } : {}),
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function tryOpenUrl(url: string): Promise<boolean> {
-  try {
-    await Linking.openURL(url);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** TomTom sam wyszukuje adres — dokładniej niż nasze współrzędne z geokodera. */
-async function openTomTomAndroidWithAddress(address: string): Promise<boolean> {
-  const queries = buildAddressNavQueries(address);
-
-  for (const pkg of TOMTOM_PACKAGES) {
-    for (const query of queries) {
-      for (const url of buildTomTomAddressUrls(query)) {
-        if (await tryStartAndroidIntent(url, pkg)) {
-          return true;
-        }
-      }
-    }
-  }
-
-  return false;
-}
-
-async function openTomTomAndroidWithCoords(latitude: number, longitude: number): Promise<boolean> {
-  const urls = buildTomTomCoordUrls(latitude, longitude);
-
-  for (const pkg of TOMTOM_PACKAGES) {
-    for (const url of urls) {
-      if (await tryStartAndroidIntent(url, pkg)) {
-        return true;
-      }
-    }
-  }
-
-  for (const url of urls) {
-    if (await tryOpenUrl(url)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-async function openTomTomIos(latitude: number, longitude: number): Promise<boolean> {
-  const url = `tomtomgo://x-callback-url/navigate?destination=${latitude},${longitude}`;
-  try {
-    const canOpen = await Linking.canOpenURL(url);
-    if (!canOpen) return false;
-    await Linking.openURL(url);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function openTomTomNavigation(address: string): Promise<void> {
-  const query = formatAddressForNav(address);
-  if (!query) return;
-
-  if (Platform.OS === 'android') {
-    if (await openTomTomAndroidWithAddress(address)) {
-      return;
-    }
-  }
-
-  const coords = await resolveCoordinates(address);
-  if (!coords) {
-    Alert.alert(
-      'TomTom',
-      'Nie udało się znaleźć lokalizacji dla tego adresu. Sprawdź adres lub użyj Google Maps.',
-    );
-    return;
-  }
-
-  const opened =
-    Platform.OS === 'android'
-      ? await openTomTomAndroidWithCoords(coords.latitude, coords.longitude)
-      : await openTomTomIos(coords.latitude, coords.longitude);
-
-  if (!opened) {
-    Alert.alert(
-      'TomTom',
-      'Nie udało się uruchomić TomTom GO. Ustaw TomTom jako domyślną aplikację nawigacji w ustawieniach Androida albo użyj Google Maps.',
-    );
-  }
 }

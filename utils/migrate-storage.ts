@@ -94,7 +94,11 @@ export async function loadAppStorage(): Promise<AppStorage> {
 }
 
 export async function saveAppStorage(data: AppStorage): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  const json = JSON.stringify(data);
+  if (json == null) {
+    throw new Error('Nie udało się zapisać danych tury.');
+  }
+  await AsyncStorage.setItem(STORAGE_KEY, json);
 }
 
 export function createNewTour(

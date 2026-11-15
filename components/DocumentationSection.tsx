@@ -1,17 +1,20 @@
+import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 
+import { useAppTheme } from '../contexts/AppThemeContext';
 import { useSpeechDictation } from '../hooks/use-speech-dictation';
+import { createDocumentationStyles } from '../styles/documentation-styles';
 import { TourAttachment } from '../types/tour';
 import { deleteTourPhoto, ensureImageUri, persistTourPhoto } from '../utils/tour-media';
 import { PhotoViewerModal } from './PhotoViewerModal';
@@ -20,11 +23,13 @@ const MAX_PHOTOS = 12;
 
 type Props = {
   tourId: string;
-  storagePrefix: 'loading' | 'unloading';
+  storagePrefix: 'loading' | 'unloading' | 'workday';
   note?: string;
   photos?: TourAttachment[];
   readOnly?: boolean;
   embedded?: boolean;
+  allowVideo?: boolean;
+  allowPdf?: boolean;
   onSave: (updates: { note?: string; photos?: TourAttachment[] }) => Promise<void>;
 };
 
@@ -35,8 +40,12 @@ export function DocumentationSection({
   photos = [],
   readOnly = false,
   embedded = false,
+  allowVideo = false,
+  allowPdf = false,
   onSave,
 }: Props) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createDocumentationStyles(colors), [colors]);
   const [expanded, setExpanded] = useState(Boolean(note?.trim() || photos.length));
   const [noteText, setNoteText] = useState(note ?? '');
   const [saving, setSaving] = useState(false);
@@ -48,7 +57,6 @@ export function DocumentationSection({
     setNoteText(note ?? '');
   }, [note]);
 
-  const hasContent = Boolean(note?.trim() || photos.length);
   const noteDirty = noteText.trim() !== (note?.trim() ?? '');
 
   const appendDictation = (text: string) => {
@@ -84,9 +92,9 @@ export function DocumentationSection({
     ]);
   };
 
-  const pickPhoto = async (fromCamera: boolean) => {
+  const pickPhoto = async (fromCamera: boolean, asVideo = false) => {
     if (photos.length >= MAX_PHOTOS) {
-      Alert.alert('Limit', `Maksymalnie ${MAX_PHOTOS} zdjęć.`);
+      Alert.alert('Limit', `Maksymalnie ${MAX_PHOTOS} plików.`);
       return;
     }
 
@@ -100,34 +108,89 @@ export function DocumentationSection({
 
     setAddingPhoto(true);
     try {
+      const mediaTypes = asVideo
+        ? (['videos'] as const)
+        : allowVideo
+          ? (['images', 'videos'] as const)
+          : (['images'] as const);
+
       const result = fromCamera
-        ? await ImagePicker.launchCameraAsync({ quality: 0.8, allowsEditing: false })
+        ? await ImagePicker.launchCameraAsync({
+            quality: 0.8,
+            allowsEditing: false,
+            mediaTypes: asVideo ? ['videos'] : ['images'],
+          })
         : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
+            mediaTypes: [...mediaTypes],
             quality: 0.8,
             allowsEditing: false,
           });
       if (result.canceled || !result.assets[0]) return;
 
-      const attachment = await persistTourPhoto(result.assets[0].uri, tourId, storagePrefix);
+      const asset = result.assets[0];
+      const kind: 'image' | 'video' =
+        asset.type === 'video' || asVideo || (asset.uri && /\.(mp4|mov|m4v)$/i.test(asset.uri))
+          ? 'video'
+          : 'image';
+
+      const attachment = await persistTourPhoto(asset.uri, tourId, storagePrefix, kind);
       await onSave({ note: note?.trim() || undefined, photos: [...photos, attachment] });
     } catch {
-      Alert.alert('Błąd', 'Nie udało się dodać zdjęcia.');
+      Alert.alert('Błąd', 'Nie udało się dodać pliku.');
+    } finally {
+      setAddingPhoto(false);
+    }
+  };
+
+  const pickPdf = async () => {
+    if (photos.length >= MAX_PHOTOS) {
+      Alert.alert('Limit', `Maksymalnie ${MAX_PHOTOS} plików.`);
+      return;
+    }
+    setAddingPhoto(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      const attachment = await persistTourPhoto(
+        asset.uri,
+        tourId,
+        storagePrefix,
+        'pdf',
+        asset.name,
+      );
+      await onSave({ note: note?.trim() || undefined, photos: [...photos, attachment] });
+    } catch {
+      Alert.alert('Błąd', 'Nie udało się dodać PDF.');
     } finally {
       setAddingPhoto(false);
     }
   };
 
   const handleAddPhoto = () => {
-    Alert.alert('Dodaj zdjęcie', 'Wybierz źródło', [
-      { text: 'Aparat', onPress: () => void pickPhoto(true) },
-      { text: 'Galeria', onPress: () => void pickPhoto(false) },
-      { text: 'Anuluj', style: 'cancel' },
-    ]);
+    const options: { text: string; onPress?: () => void; style?: 'cancel' }[] = [
+      { text: 'Zdjęcie — aparat', onPress: () => void pickPhoto(true, false) },
+      { text: 'Zdjęcie — galeria', onPress: () => void pickPhoto(false, false) },
+    ];
+    if (allowVideo) {
+      options.push(
+        { text: 'Film — aparat', onPress: () => void pickPhoto(true, true) },
+        { text: 'Film — galeria', onPress: () => void pickPhoto(false, true) },
+      );
+    }
+    if (allowPdf) {
+      options.push({ text: 'PDF', onPress: () => void pickPdf() });
+    }
+    options.push({ text: 'Anuluj', style: 'cancel' });
+    Alert.alert('Dodaj media', 'Wybierz źródło', options);
   };
 
   const handleRemovePhoto = (photo: TourAttachment) => {
-    Alert.alert('Usuń zdjęcie', 'Czy na pewno usunąć to zdjęcie?', [
+    Alert.alert('Usuń plik', 'Czy na pewno usunąć ten plik?', [
       { text: 'Anuluj', style: 'cancel' },
       {
         text: 'Usuń',
@@ -144,16 +207,33 @@ export function DocumentationSection({
   };
 
   const contentBadge = [
-    photos.length > 0 ? `${photos.length} zdj.` : '',
+    photos.length > 0 ? `${photos.length} plik.` : '',
     note?.trim() ? 'notatka' : '',
   ]
     .filter(Boolean)
     .join(', ');
 
+  const viewablePhotos = photos.filter((p) => p.kind !== 'pdf');
+
   const openViewer = (index: number) => {
-    setViewerIndex(index);
+    const photo = photos[index];
+    if (photo?.kind === 'pdf') {
+      const uri = photo.uri.startsWith('file://') ? photo.uri : `file://${photo.uri}`;
+      void Linking.openURL(uri).catch(() => {
+        Alert.alert('PDF', 'Nie udało się otworzyć pliku PDF.');
+      });
+      return;
+    }
+    const viewIndex = viewablePhotos.findIndex((p) => p.id === photo.id);
+    setViewerIndex(Math.max(0, viewIndex));
     setViewerVisible(true);
   };
+
+  const addBtnLabel = allowPdf
+    ? '📷 Dodaj zdjęcie / film / PDF'
+    : allowVideo
+      ? '📷 Dodaj zdjęcie / film'
+      : '📷 Dodaj zdjęcie';
 
   return (
     <View style={[styles.wrap, embedded && styles.wrapEmbedded]}>
@@ -162,7 +242,7 @@ export function DocumentationSection({
         onPress={() => setExpanded((v) => !v)}
         activeOpacity={0.7}>
         <Text style={[styles.toggleText, embedded && styles.toggleTextEmbedded]}>
-          {expanded ? 'Zwiń' : 'Rozwiń'} · Notatki i zdjęcia
+          {expanded ? 'Zwiń' : 'Rozwiń'} · Notatki i media
           {contentBadge ? ` (${contentBadge})` : ''}
         </Text>
       </TouchableOpacity>
@@ -183,7 +263,7 @@ export function DocumentationSection({
                 multiline
                 value={noteText}
                 onChangeText={setNoteText}
-                placeholder="Opisz nieprawidłowości, usterki, uwagi ze stacji…"
+                placeholder="Opisz nieprawidłowości, usterki, uwagi…"
                 placeholderTextColor="#999"
                 textAlignVertical="top"
               />
@@ -210,7 +290,7 @@ export function DocumentationSection({
             </>
           )}
 
-          <Text style={[styles.label, styles.photosLabel]}>Zdjęcia ({photos.length})</Text>
+          <Text style={[styles.label, styles.photosLabel]}>Załączniki ({photos.length})</Text>
           {photos.length > 0 ? (
             <>
               <Text style={styles.photoHint}>Dotknij miniaturę, aby otworzyć podgląd.</Text>
@@ -220,11 +300,37 @@ export function DocumentationSection({
                     <TouchableOpacity
                       onPress={() => openViewer(photoIndex)}
                       activeOpacity={0.85}
-                      accessibilityLabel={`Podgląd zdjęcia ${photoIndex + 1}`}>
-                      <Image
-                        source={{ uri: ensureImageUri(photo.uri) }}
-                        style={styles.photoImage}
-                      />
+                      accessibilityLabel={`Podgląd ${photoIndex + 1}`}>
+                      {photo.kind === 'video' ? (
+                        <View
+                          style={[
+                            styles.photoImage,
+                            {
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              backgroundColor: '#263238',
+                            },
+                          ]}>
+                          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 22 }}>▶</Text>
+                        </View>
+                      ) : photo.kind === 'pdf' ? (
+                        <View
+                          style={[
+                            styles.photoImage,
+                            {
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              backgroundColor: '#b71c1c',
+                            },
+                          ]}>
+                          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>PDF</Text>
+                        </View>
+                      ) : (
+                        <Image
+                          source={{ uri: ensureImageUri(photo.uri) }}
+                          style={styles.photoImage}
+                        />
+                      )}
                     </TouchableOpacity>
                     {!readOnly && (
                       <TouchableOpacity
@@ -239,7 +345,7 @@ export function DocumentationSection({
               </ScrollView>
             </>
           ) : (
-            <Text style={styles.emptyHint}>Brak zdjęć.</Text>
+            <Text style={styles.emptyHint}>Brak załączników.</Text>
           )}
 
           {!readOnly && (
@@ -247,16 +353,14 @@ export function DocumentationSection({
               style={[styles.addPhotoBtn, addingPhoto && styles.btnDisabled]}
               onPress={handleAddPhoto}
               disabled={addingPhoto}>
-              <Text style={styles.addPhotoBtnText}>
-                {addingPhoto ? 'Dodawanie…' : '📷 Dodaj zdjęcie'}
-              </Text>
+              <Text style={styles.addPhotoBtnText}>{addingPhoto ? 'Dodawanie…' : addBtnLabel}</Text>
             </TouchableOpacity>
           )}
         </View>
       )}
 
       <PhotoViewerModal
-        photos={photos}
+        photos={viewablePhotos}
         index={viewerIndex}
         visible={viewerVisible}
         onClose={() => setViewerVisible(false)}
@@ -264,88 +368,3 @@ export function DocumentationSection({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: {
-    marginHorizontal: 14,
-    marginBottom: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#e8ecf0',
-    paddingTop: 6,
-  },
-  wrapEmbedded: {
-    marginHorizontal: 0,
-    marginBottom: 0,
-    marginTop: 10,
-    borderTopColor: '#e2e8f0',
-    paddingTop: 10,
-  },
-  toggle: { paddingVertical: 6 },
-  toggleEmbedded: { paddingVertical: 4 },
-  toggleText: { fontSize: 12, fontWeight: '600', color: '#1565c0' },
-  toggleTextEmbedded: { fontSize: 13 },
-  body: { paddingBottom: 4 },
-  label: { fontSize: 11, fontWeight: '700', color: '#666', marginBottom: 4 },
-  photosLabel: { marginTop: 10 },
-  photoHint: { fontSize: 11, color: '#888', marginBottom: 6 },
-  noteInput: {
-    minHeight: 72,
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 6,
-    padding: 8,
-    fontSize: 14,
-    color: '#222',
-  },
-  noteReadonly: { fontSize: 14, color: '#333', lineHeight: 20 },
-  emptyHint: { fontSize: 12, color: '#999', fontStyle: 'italic', marginBottom: 4 },
-  noteActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
-  dictateBtn: {
-    backgroundColor: '#e3f2fd',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  dictateBtnActive: { backgroundColor: '#ffcdd2' },
-  dictateBtnText: { fontSize: 12, fontWeight: '600', color: '#1565c0' },
-  saveNoteBtn: {
-    backgroundColor: '#28a745',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  saveNoteBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  deleteNoteBtn: {
-    backgroundColor: '#f8d7da',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  deleteNoteBtnText: { color: '#c62828', fontSize: 12, fontWeight: '600' },
-  btnDisabled: { opacity: 0.5 },
-  photoStrip: { marginBottom: 8 },
-  photoTile: { marginRight: 8, position: 'relative' },
-  photoImage: { width: 88, height: 88, borderRadius: 6, backgroundColor: '#eee' },
-  photoRemove: {
-    position: 'absolute',
-    top: 2,
-    right: 2,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: 10,
-    width: 20,
-    height: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photoRemoveText: { color: '#fff', fontSize: 11, fontWeight: '700' },
-  addPhotoBtn: {
-    backgroundColor: '#f0f4f8',
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 6,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  addPhotoBtnText: { fontSize: 12, fontWeight: '600', color: '#1a3a5c' },
-});

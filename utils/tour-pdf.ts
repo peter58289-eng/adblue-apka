@@ -8,7 +8,6 @@ import { Platform, Share } from 'react-native';
 import {
   formatDatePL,
   formatDateTimePL,
-  formatTimePL,
   Tour,
   TourAttachment,
   unloadingStatusLabel,
@@ -20,6 +19,7 @@ import {
   calcTotalUnloaded,
   getSortedUnloadings,
 } from './tour-calc';
+import { buildTourMapHtmlFromTour } from './tour-map-pdf';
 import { ensureImageUri } from './tour-media';
 
 const PDF_IMAGE_WIDTH_HIGH = 900;
@@ -129,17 +129,17 @@ async function buildDocEntry(
   if (!hasNote && !hasPhotos) return '';
 
   const noteHtml = hasNote
-    ? `<p class="doc-note"><strong>Notatka:</strong> ${escapeHtml(note!.trim())}</p>`
+    ? `<div class="doc-note"><span class="doc-note-label">Notatka</span> ${escapeHtml(note!.trim())}</div>`
     : '';
   const photosHtml = hasPhotos
     ? await buildPhotosHtml(photos, options.imageWidth, options.includePhotos, onProgress)
     : '';
 
-  return `<div class="doc-entry">
-    <h3>${escapeHtml(title)}</h3>
+  return `<article class="doc-entry">
+    <div class="doc-entry-title">${escapeHtml(title)}</div>
     ${noteHtml}
     ${photosHtml}
-  </div>`;
+  </article>`;
 }
 
 async function buildDocumentationSection(
@@ -148,7 +148,10 @@ async function buildDocumentationSection(
 ): Promise<string> {
   const blocks = (await Promise.all(entries)).filter(Boolean);
   if (!blocks.length) return '';
-  return `<h2>${escapeHtml(title)}</h2>${blocks.join('')}`;
+  return `<section class="doc-section">
+    <h2 class="section-title">${escapeHtml(title)}</h2>
+    <div class="doc-list">${blocks.join('')}</div>
+  </section>`;
 }
 
 async function buildTourHtml(
@@ -171,9 +174,9 @@ async function buildTourHtml(
         <td>${escapeHtml(l.loadingNumber || '—')}</td>
         <td>${formatDateTimePL(l.dateTime)}</td>
         <td>${escapeHtml(l.location)}</td>
-        <td style="text-align:right">${liters(l.liters)} L</td>
+        <td class="num">${liters(l.liters)} L</td>
         <td>${l.note?.trim() ? escapeHtml(l.note.trim()) : '—'}</td>
-        <td>${docFlag}</td>
+        <td class="num">${docFlag}</td>
       </tr>`;
     })
     .join('');
@@ -183,16 +186,16 @@ async function buildTourHtml(
       const diff = (o.actualLiters ?? 0) - (o.plannedLiters ?? 0);
       const docFlag = o.note?.trim() || o.photos?.length ? 'Tak' : '—';
       return `<tr>
-        <td>${i + 1}</td>
-        <td>${escapeHtml(o.address)}</td>
-        <td style="text-align:right">${liters(o.plannedLiters)}</td>
-        <td style="text-align:right">${o.actualLiters > 0 ? liters(o.actualLiters) : '—'}</td>
-        <td style="text-align:right">${o.actualLiters > 0 ? diff : '—'}</td>
+        <td class="num">${i + 1}</td>
+        <td class="addr">${escapeHtml(o.address)}</td>
+        <td class="num">${liters(o.plannedLiters)}</td>
+        <td class="num">${o.actualLiters > 0 ? liters(o.actualLiters) : '—'}</td>
+        <td class="num">${o.actualLiters > 0 ? diff : '—'}</td>
         <td>${o.arrivedAt ? formatDateTimePL(o.arrivedAt) : '—'}</td>
         <td>${o.completedAt ? formatDateTimePL(o.completedAt) : '—'}</td>
         <td>${unloadingStatusLabel(o.status)}</td>
         <td>${o.note?.trim() ? escapeHtml(o.note.trim()) : '—'}</td>
-        <td>${docFlag}</td>
+        <td class="num">${docFlag}</td>
       </tr>`;
     })
     .join('');
@@ -223,68 +226,292 @@ async function buildTourHtml(
     ),
   );
 
+  const mapHtml =
+    unloadings.length > 0 || (tour.loadings?.length ?? 0) > 0
+      ? await buildTourMapHtmlFromTour(tour, onProgress)
+      : '';
+
+  const metaItems = [
+    `<div class="meta-item"><span class="meta-label">Rozpoczęcie</span><span class="meta-value">${formatDateTimePL(tour.startedAt)}</span></div>`,
+    tour.completedAt
+      ? `<div class="meta-item"><span class="meta-label">Zakończenie</span><span class="meta-value">${formatDateTimePL(tour.completedAt)}</span></div>`
+      : '',
+    tour.carryOverLiters > 0
+      ? `<div class="meta-item"><span class="meta-label">Reszta z poprzedniej tury</span><span class="meta-value">${liters(tour.carryOverLiters)} L</span></div>`
+      : '',
+    tour.tractorRegistration || tour.trailerRegistration
+      ? `<div class="meta-item meta-item-wide"><span class="meta-label">Pojazd</span><span class="meta-value">Ciągnik: ${escapeHtml(tour.tractorRegistration || '—')} · Naczepa: ${escapeHtml(tour.trailerRegistration || '—')}</span></div>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <style>
-  body { font-family: Arial, sans-serif; padding: 16px; color: #222; font-size: 12px; }
-  h1 { color: #1a3a5c; font-size: 20px; }
-  h2 { color: #1a3a5c; font-size: 15px; margin-top: 20px; }
-  h3 { color: #1a3a5c; font-size: 13px; margin: 0 0 8px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  th, td { border: 1px solid #ccc; padding: 6px; vertical-align: top; }
-  th { background: #1a3a5c; color: #fff; }
-  .summary { background: #f0f4f8; padding: 12px; border-radius: 6px; margin-top: 16px; }
-  .summary strong { font-size: 16px; }
-  .doc-entry {
-    border: 1px solid #d8e2ec;
-    border-radius: 6px;
-    padding: 10px;
-    margin-top: 10px;
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    margin: 0;
+    padding: 20px 22px 28px;
+    color: #1e293b;
+    font-size: 11px;
+    line-height: 1.45;
+    background: #fff;
   }
-  .doc-note { margin: 0 0 10px; line-height: 1.45; }
+  .report-header {
+    background: linear-gradient(135deg, #1a3a5c 0%, #2d5a87 100%);
+    color: #fff;
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+  }
+  .report-header h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .report-subtitle {
+    margin-top: 4px;
+    font-size: 12px;
+    opacity: 0.9;
+  }
+  .meta-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .meta-item {
+    background: rgba(255,255,255,0.12);
+    border-radius: 8px;
+    padding: 8px 10px;
+    min-width: 140px;
+    flex: 1;
+  }
+  .meta-item-wide { flex: 2 1 100%; }
+  .meta-label {
+    display: block;
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.8;
+    margin-bottom: 2px;
+  }
+  .meta-value { font-size: 11px; font-weight: 600; }
+  .summary-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .summary-card {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 140px;
+    background: #f0f4f8;
+    border: 1px solid #d8e2ec;
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .summary-card-label {
+    display: block;
+    font-size: 9px;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-bottom: 4px;
+  }
+  .summary-card-value {
+    font-size: 16px;
+    font-weight: 700;
+    color: #1a3a5c;
+  }
+  .section-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #1a3a5c;
+    margin: 22px 0 10px;
+    padding-bottom: 5px;
+    border-bottom: 2px solid #1a3a5c;
+  }
+  .section-title:first-of-type { margin-top: 0; }
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 4px;
+    font-size: 10px;
+  }
+  .data-table th,
+  .data-table td {
+    border: 1px solid #cbd5e1;
+    padding: 7px 8px;
+    vertical-align: top;
+    text-align: left;
+  }
+  .data-table th {
+    background: #1a3a5c;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .data-table tbody tr:nth-child(even) td { background: #f8fafc; }
+  .data-table .num { text-align: right; white-space: nowrap; }
+  .data-table .addr { min-width: 120px; line-height: 1.35; }
+  .map-section { margin-top: 6px; }
+  .map-section .section-title { margin-top: 18px; }
+  .route-map,
+  .route-map-osm,
+  .route-map-google {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(15,23,42,0.08);
+  }
+  .map-legend {
+    margin: 8px 0 0;
+    padding-left: 18px;
+    font-size: 10px;
+    color: #334155;
+    line-height: 1.45;
+  }
+  .map-legend li { margin-bottom: 2px; }
+  .map-attribution {
+    font-size: 8px;
+    color: #94a3b8;
+    text-align: right;
+    margin: 4px 0 0;
+  }
+  .map-missing {
+    color: #64748b;
+    font-style: italic;
+    margin: 6px 0;
+    padding: 12px;
+    background: #f8fafc;
+    border-radius: 6px;
+  }
+  .doc-section { margin-top: 20px; page-break-inside: avoid; }
+  .doc-section .section-title { margin-top: 0; }
+  .doc-list { display: block; }
+  .doc-entry {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #2d5a87;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 8px;
+    page-break-inside: avoid;
+  }
+  .doc-entry-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #1a3a5c;
+    margin: 0 0 6px;
+    line-height: 1.35;
+  }
+  .doc-note {
+    margin: 0;
+    padding: 8px 10px;
+    background: #fff;
+    border-radius: 6px;
+    border: 1px solid #e2e8f0;
+    line-height: 1.45;
+    font-size: 11px;
+  }
+  .doc-note-label {
+    display: inline-block;
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #64748b;
+    margin-right: 6px;
+  }
   .photo-grid { display: block; margin-top: 8px; }
   .doc-photo {
     display: block;
     width: 100%;
     max-width: 100%;
+    max-height: 320px;
     height: auto;
-    margin-bottom: 14px;
-    border: 1px solid #ccc;
-    border-radius: 4px;
+    margin-top: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
     object-fit: contain;
   }
-  .photo-missing { color: #888; font-style: italic; margin: 4px 0; }
+  .photo-missing {
+    color: #64748b;
+    font-style: italic;
+    margin: 6px 0 0;
+    font-size: 10px;
+  }
+  .report-footer {
+    margin-top: 24px;
+    padding-top: 10px;
+    border-top: 1px solid #e2e8f0;
+    font-size: 9px;
+    color: #94a3b8;
+    text-align: center;
+  }
 </style></head><body>
-  <h1>Tura #${tour.tourNumber} · ${formatDatePL(tour.startedAt)}</h1>
-  <p>Rozpoczęcie: ${formatDateTimePL(tour.startedAt)}</p>
-  ${tour.completedAt ? `<p>Zakończenie: ${formatDateTimePL(tour.completedAt)}</p>` : ''}
-  ${tour.carryOverLiters > 0 ? `<p>Reszta z poprzedniej tury: <strong>${liters(tour.carryOverLiters)} L</strong></p>` : ''}
-  ${tour.tractorRegistration || tour.trailerRegistration ? `<p>Ciągnik: <strong>${escapeHtml(tour.tractorRegistration || '—')}</strong> · Naczepa: <strong>${escapeHtml(tour.trailerRegistration || '—')}</strong></p>` : ''}
+  <header class="report-header">
+    <h1>Tura #${tour.tourNumber}</h1>
+    <div class="report-subtitle">Raport AdBlue · ${formatDatePL(tour.startedAt)}</div>
+    ${metaItems ? `<div class="meta-grid">${metaItems}</div>` : ''}
+  </header>
 
-  <h2>Załadunki</h2>
-  <table>
-    <tr><th>Nr załadunku</th><th>Data i godzina</th><th>Miejsce</th><th>Litry</th><th>Notatka</th><th>Zdjęcia</th></tr>
-    ${loadingRows || '<tr><td colspan="6">Brak</td></tr>'}
+  <div class="summary-grid">
+    <div class="summary-card">
+      <span class="summary-card-label">Po załadowaniu</span>
+      <span class="summary-card-value">${liters(totalAvailable)} L</span>
+    </div>
+    <div class="summary-card">
+      <span class="summary-card-label">Zaplanowane litry</span>
+      <span class="summary-card-value">${liters(totalPlanned)} L</span>
+    </div>
+    <div class="summary-card">
+      <span class="summary-card-label">Rozładowano</span>
+      <span class="summary-card-value">${liters(totalUnloaded)} L</span>
+    </div>
+    <div class="summary-card">
+      <span class="summary-card-label">Pozostało AdBlue</span>
+      <span class="summary-card-value">${liters(remaining)} L</span>
+    </div>
+  </div>
+
+  <h2 class="section-title">Załadunki</h2>
+  <table class="data-table">
+    <thead>
+      <tr><th>Nr</th><th>Data i godzina</th><th>Miejsce</th><th>Litry</th><th>Notatka</th><th>Zdj.</th></tr>
+    </thead>
+    <tbody>
+      ${loadingRows || '<tr><td colspan="6">Brak załadunków</td></tr>'}
+    </tbody>
   </table>
   ${loadingDocs}
 
-  <h2>Rozładunki</h2>
-  <table>
-    <tr>
-      <th>#</th><th>Adres</th><th>Plan [L]</th><th>Fakt [L]</th><th>Różn [L]</th>
-      <th>Przyjazd</th><th>Zakończenie</th><th>Status</th><th>Notatka</th><th>Zdjęcia</th>
-    </tr>
-    ${unloadingRows || '<tr><td colspan="10">Brak</td></tr>'}
+  <h2 class="section-title">Rozładunki</h2>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>#</th><th>Adres</th><th>Plan</th><th>Fakt</th><th>Różn.</th>
+        <th>Przyjazd</th><th>Koniec</th><th>Status</th><th>Notatka</th><th>Zdj.</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${unloadingRows || '<tr><td colspan="10">Brak rozładunków</td></tr>'}
+    </tbody>
   </table>
+
+  ${mapHtml ? `<div class="map-section">${mapHtml}</div>` : ''}
   ${unloadingDocs}
 
-  <div class="summary">
-    <p>Ilość produktu w zbiorniku: <strong>${liters(totalAvailable)} L</strong></p>
-    <p>Szacowana ilość do rozładunku: <strong>${liters(totalPlanned)} L</strong></p>
-    <p>Rozładowano: <strong>${liters(totalUnloaded)} L</strong></p>
-    <p>Pozostało AdBlue: <strong>${liters(remaining)} L</strong></p>
-  </div>
-  <p style="margin-top:24px;color:#888">Wygenerowano ${formatDatePL(new Date())} ${formatTimePL(new Date())}</p>
+  <footer class="report-footer">Wygenerowano ${formatDateTimePL(new Date().toISOString())} · AdBlue Apka</footer>
 </body></html>`;
 }
 

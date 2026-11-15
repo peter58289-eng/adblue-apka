@@ -9,13 +9,20 @@ export type TourAttachment = {
   id: string;
   uri: string;
   createdAt: string;
+  kind?: 'image' | 'video' | 'pdf';
+  name?: string;
 };
 
 export type LoadingInfo = {
   id: string;
   loadingNumber: string;
   dateTime: string;
+  /** Krótka nazwa miejsca (np. Neuss). */
   location: string;
+  /** Pełny adres do mapy / nawigacji (opcjonalnie). */
+  address?: string;
+  latitude?: number;
+  longitude?: number;
   liters: number;
   note?: string;
   photos?: TourAttachment[];
@@ -25,6 +32,9 @@ export type UnloadingOrder = {
   id: string;
   sortOrder: number;
   address: string;
+  /** Współrzędne z geokodowania (do kopiowania / map). */
+  latitude?: number;
+  longitude?: number;
   plannedLiters: number;
   actualLiters: number;
   status: UnloadingStatus;

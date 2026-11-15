@@ -3,6 +3,9 @@ import { ExtractedOrder } from './extract-order';
 const SECTION_STOP =
   /^(versender|ladereferenz|lieferschein(?:nummer)?|bestellnummer|lieferung|pos\.?\s*\d|pos\b|inhalt|verpackung|frachtgewicht|stopp-info|status|auftrag|anfahrt|telemetrie|ref\.)/i;
 
+/** Gęstość AdBlue 32,5% ≈ 1,09 kg/l — litry ≈ kg / 1,09 */
+const ADBLUE_KG_PER_L = 1.09;
+
 /** Np. 3000, 3.000, 3 000, 1.234,56 */
 function parseQuantityNumber(raw: string): number {
   const trimmed = raw.trim();
@@ -17,6 +20,10 @@ function parseQuantityNumber(raw: string): number {
 
 function isLikelyQuantity(n: number): boolean {
   return n >= 200 && n <= 50000;
+}
+
+function isTypicalUnloadLiters(n: number): boolean {
+  return n >= 500 && n <= 15000;
 }
 
 function normalizeLines(text: string): string[] {
@@ -42,146 +49,271 @@ function normalizeLines(text: string): string[] {
 /** OCR często czyta „l” jako 1, I lub | — normalizujemy przed szukaniem litrów. */
 function normalizeOcrText(text: string): string {
   return text
-    .replace(/(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s+[|Il1](?=\s+(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s*kg)/gi, '$1 l ')
+    .replace(/(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s*[lL]\b/g, '$1 l')
+    .replace(
+      /(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s+[|Il1](?=\s+(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s*kg)/gi,
+      '$1 l ',
+    )
     .replace(/(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s+[|Il1](?=\s*$)/gm, '$1 l')
+    // „30001” / „3000l3270” — sklejone „l” jako cyfra 1
+    .replace(/(\d{3,4})1(?=\s*(?:\d{3,5}\s*kg|kg))/gi, '$1 l ')
     .replace(/(\d{3,5})([lL])(?=\d)/g, '$1 $2 ')
     .replace(/(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s*kg/gi, ' $1 kg ');
 }
 
-function collectKgValues(text: string): Set<number> {
-  const kg = new Set<number>();
+function collectKgValues(text: string): number[] {
+  const kg: number[] = [];
   for (const match of text.matchAll(/(\d{1,3}(?:[.\s]\d{3})+|\d{3,5})\s*kg/gi)) {
-    kg.add(parseQuantityNumber(match[1]));
+    const n = parseQuantityNumber(match[1]);
+    if (isLikelyQuantity(n)) kg.push(n);
   }
   return kg;
 }
 
-const QUANTITY_PATTERN = '(\\d{1,3}(?:[.\\s]\\d{3})+|\\d{2,5})';
-
-function tryValue(value: number, kgValues: Set<number>): number | null {
-  const rounded = Math.round(value);
-  if (!isLikelyQuantity(rounded)) return null;
-  if (kgValues.has(rounded)) return null;
-  return rounded;
+function primaryFreightKg(kgValues: number[]): number | null {
+  if (kgValues.length === 0) return null;
+  // Frachtgewicht AdBlue zwykle 500–20000 kg
+  const typical = kgValues.filter((n) => n >= 500 && n <= 20000);
+  const pool = typical.length > 0 ? typical : kgValues;
+  return Math.max(...pool);
 }
 
-/** Adres z sekcji „Entladung” (Stopp-Info). */
-function extractEntladungAddress(lines: string[]): string {
-  const startIdx = lines.findIndex((line) => /^entladung\b/i.test(line));
-  if (startIdx < 0) return '';
+/** Czy litry pasują do kg przy gęstości AdBlue (~1,09). */
+function litersMatchKg(liters: number, kg: number): boolean {
+  if (!isLikelyQuantity(liters) || !isLikelyQuantity(kg)) return false;
+  const expected = kg / ADBLUE_KG_PER_L;
+  const relErr = Math.abs(liters - expected) / expected;
+  return relErr <= 0.08;
+}
 
-  const addressLines: string[] = [];
-  for (let i = startIdx + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (SECTION_STOP.test(line)) break;
-    if (/^\d{1,2}\.\d{1,2}\.\d{2,4}/.test(line)) break;
-    if (/^\d+$/.test(line)) continue;
-    if (/adblue/i.test(line)) break;
-    if (new RegExp(`${QUANTITY_PATTERN}${LITER_UNIT}`, 'i').test(line)) break;
-    addressLines.push(line);
-    if (addressLines.length >= 5) break;
+function expectedLitersFromKg(kg: number): number {
+  return Math.round(kg / ADBLUE_KG_PER_L);
+}
+
+const QUANTITY_PATTERN = '(\\d{1,3}(?:[.\\s]\\d{3})+|\\d{2,5})';
+const LITER_UNIT = '(?:\\s*l(?![a-zA-ZäöüÄÖÜ])|\\s+1(?!\\d)|\\s+I(?!\\d)|\\s+\\|)';
+
+type LiterCandidate = {
+  value: number;
+  score: number;
+  hasUnit: boolean;
+};
+
+function addCandidate(
+  map: Map<number, LiterCandidate>,
+  value: number,
+  score: number,
+  hasUnit: boolean,
+  kgValues: number[],
+) {
+  if (!isLikelyQuantity(value)) return;
+  if (kgValues.includes(value)) return;
+
+  // OCR: „30001” z doklejonym l→1
+  const variants = [value];
+  if (value >= 10001 && value <= 99991 && value % 10 === 1) {
+    variants.push(Math.floor(value / 10));
   }
 
-  return addressLines.join('\n').trim();
+  for (const v of variants) {
+    if (!isLikelyQuantity(v) || kgValues.includes(v)) continue;
+    let s = score;
+    if (hasUnit) s += 30;
+    if (isTypicalUnloadLiters(v)) s += 15;
+    if (v % 50 === 0) s += 8;
+    if (v % 100 === 0) s += 5;
+    for (const kg of kgValues) {
+      if (litersMatchKg(v, kg)) s += 55;
+      else if (v < kg) s += 5;
+    }
+    const prev = map.get(v);
+    if (!prev || s > prev.score) {
+      map.set(v, { value: v, score: s, hasUnit: hasUnit || prev?.hasUnit === true });
+    }
+  }
 }
 
-const LITER_UNIT = '(?:\\s+l(?![a-zA-ZäöüÄÖÜ])|\\s+1(?!\\d)|\\s+I(?!\\d)|\\s+\\|)';
-
-function extractLitersFromLine(line: string, kgValues: Set<number>): number | null {
+function extractCandidatesFromLine(
+  line: string,
+  kgValues: number[],
+  baseScore: number,
+  map: Map<number, LiterCandidate>,
+) {
   const normalized = normalizeOcrText(line);
 
   const withUnit = normalized.match(new RegExp(`${QUANTITY_PATTERN}${LITER_UNIT}`, 'i'));
   if (withUnit) {
-    const liters = tryValue(parseQuantityNumber(withUnit[1]), kgValues);
-    if (liters) return liters;
+    addCandidate(map, parseQuantityNumber(withUnit[1]), baseScore + 20, true, kgValues);
   }
 
-  const ocrL = normalized.match(new RegExp(`${QUANTITY_PATTERN}(?:\\s+1(?!\\d)|\\s+I(?!\\d)|\\s+\\|)`, 'i'));
+  const ocrL = normalized.match(
+    new RegExp(`${QUANTITY_PATTERN}(?:\\s+1(?!\\d)|\\s+I(?!\\d)|\\s+\\|)`, 'i'),
+  );
   if (ocrL) {
-    const liters = tryValue(parseQuantityNumber(ocrL[1]), kgValues);
-    if (liters) return liters;
+    addCandidate(map, parseQuantityNumber(ocrL[1]), baseScore + 15, true, kgValues);
   }
 
   const withKg = normalized.match(
     new RegExp(`${QUANTITY_PATTERN}\\s*[lLI|1]?\\s+${QUANTITY_PATTERN}\\s*kg`, 'i'),
   );
   if (withKg) {
-    const liters = tryValue(parseQuantityNumber(withKg[1]), kgValues);
+    const liters = parseQuantityNumber(withKg[1]);
     const kg = parseQuantityNumber(withKg[2]);
-    if (liters && kg > liters) return liters;
-  }
-
-  if (/adblue/i.test(normalized)) {
-    const nums = [...normalized.matchAll(new RegExp(QUANTITY_PATTERN, 'g'))]
-      .map((m) => parseQuantityNumber(m[1]))
-      .filter((n) => isLikelyQuantity(n) && !kgValues.has(n));
-    if (nums.length >= 2) {
-      const sorted = [...nums].sort((a, b) => a - b);
-      if (sorted[0] < sorted[1]) return sorted[0];
+    if (kg > liters) {
+      addCandidate(map, liters, baseScore + 40, true, kgValues);
     }
-    if (nums.length === 1) return nums[0];
   }
 
-  return null;
+  if (/adblue|verpack|32\s*[,.]?\s*5\s*%/i.test(normalized)) {
+    const nums = [...normalized.matchAll(new RegExp(QUANTITY_PATTERN, 'g'))].map((m) =>
+      parseQuantityNumber(m[1]),
+    );
+    for (const n of nums) {
+      if (kgValues.includes(n)) continue;
+      addCandidate(map, n, baseScore + 10, /adblue/i.test(normalized), kgValues);
+    }
+  }
 }
 
-/** Litry z kolumny „Verpackung” — tolerancja na błędy OCR (3000 l → 3000 1, 3.000 l). */
+/** Adres z sekcji „Entladung” (Stopp-Info). */
+function extractEntladungAddress(lines: string[]): string {
+  const startIdx = lines.findIndex((line) => /entlad/i.test(line));
+  if (startIdx < 0) return '';
+
+  const addressLines: string[] = [];
+  const onSameLine = lines[startIdx].replace(/^.*?entlad\w*\b[:\s.-]*/i, '').trim();
+  if (onSameLine && !SECTION_STOP.test(onSameLine) && !/^\d+$/.test(onSameLine)) {
+    addressLines.push(onSameLine);
+  }
+
+  for (let i = startIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (SECTION_STOP.test(line)) break;
+    if (/status[-\s]?zeit/i.test(line)) break;
+    if (/^\d{1,2}\.\d{1,2}\.\d{2,4}/.test(line)) break;
+    if (/^\d+$/.test(line)) continue;
+    if (/adblue/i.test(line)) break;
+    if (new RegExp(`${QUANTITY_PATTERN}${LITER_UNIT}`, 'i').test(line)) break;
+    addressLines.push(line);
+    if (addressLines.length >= 6) break;
+  }
+
+  return addressLines.join('\n').trim();
+}
+
+/**
+ * Litry z kolumny „Verpackung”.
+ * Priorytet: sekcja Verpackung / para l+kg / zgodność z Frachtgewicht (gęstość AdBlue).
+ * Nie bierzemy już „pierwszego lepszego” numeru z całego dokumentu.
+ */
 function extractVerpackungLiters(lines: string[], rawText: string): number {
   const text = normalizeOcrText(rawText);
   const kgValues = collectKgValues(text);
+  const freightKg = primaryFreightKg(kgValues);
+  const candidates = new Map<number, LiterCandidate>();
 
-  for (const line of lines) {
-    const liters = extractLitersFromLine(line, kgValues);
-    if (liters) return liters;
+  const verpackungIdx = lines.findIndex((line) => /verpack/i.test(line));
+  const inhaltIdx = lines.findIndex((line) => /^inhalt\b/i.test(line) || /\binhalt\b/i.test(line));
+  const adblueIdx = lines.findIndex((line) => /adblue/i.test(line));
+  const focusStart =
+    verpackungIdx >= 0
+      ? verpackungIdx
+      : inhaltIdx >= 0
+        ? inhaltIdx
+        : adblueIdx >= 0
+          ? Math.max(0, adblueIdx - 2)
+          : -1;
+
+  // 1) Najpierw okno wokół Verpackung / Inhalt / AdBlue
+  if (focusStart >= 0) {
+    const end = Math.min(lines.length, focusStart + 24);
+    for (let i = focusStart; i < end; i++) {
+      extractCandidatesFromLine(lines[i], kgValues, 50, candidates);
+      if (i + 1 < end) {
+        extractCandidatesFromLine(`${lines[i]} ${lines[i + 1]}`, kgValues, 48, candidates);
+      }
+      if (i + 2 < end) {
+        extractCandidatesFromLine(
+          `${lines[i]} ${lines[i + 1]} ${lines[i + 2]}`,
+          kgValues,
+          45,
+          candidates,
+        );
+      }
+    }
   }
 
+  // 2) Pary „… l … kg” w całym tekście (silny sygnał)
+  for (const match of text.matchAll(
+    new RegExp(`${QUANTITY_PATTERN}\\s*[lLI|1]?\\s+${QUANTITY_PATTERN}\\s*kg`, 'gi'),
+  )) {
+    const liters = parseQuantityNumber(match[1]);
+    const kg = parseQuantityNumber(match[2]);
+    if (kg > liters) {
+      addCandidate(candidates, liters, 70, true, kgValues);
+    }
+  }
+
+  // 3) Linie tuż przed „… kg”
   for (let i = 0; i < lines.length; i++) {
     const kgMatch = lines[i].match(new RegExp(`${QUANTITY_PATTERN}\\s*kg`, 'i'));
     if (!kgMatch) continue;
-
     const kgVal = parseQuantityNumber(kgMatch[1]);
     if (i > 0) {
-      const prevLiters = extractLitersFromLine(lines[i - 1], kgValues);
-      if (prevLiters && prevLiters < kgVal) return prevLiters;
+      extractCandidatesFromLine(lines[i - 1], kgValues, 35, candidates);
+      extractCandidatesFromLine(`${lines[i - 1]} ${lines[i]}`, kgValues, 40, candidates);
+    }
+    if (i >= 2) {
+      const maybe = parseQuantityNumber(lines[i - 2]);
+      if (maybe && maybe < kgVal) addCandidate(candidates, maybe, 32, false, kgValues);
+    }
+    if (i >= 1) {
+      const maybe = parseQuantityNumber(lines[i - 1].replace(/[lLI|]/g, '').trim());
+      if (maybe && maybe < kgVal) addCandidate(candidates, maybe, 30, false, kgValues);
     }
   }
 
-  const verpackungIdx = lines.findIndex((line) => /verpack/i.test(line));
-  if (verpackungIdx >= 0) {
-    for (let i = verpackungIdx; i < Math.min(verpackungIdx + 20, lines.length); i++) {
-      const liters = extractLitersFromLine(lines[i], kgValues);
-      if (liters) return liters;
-    }
+  // 4) Reszta dokumentu — niższy priorytet (żeby nie wygrywały nr zlecenia / Anfahrt)
+  for (const line of lines) {
+    extractCandidatesFromLine(line, kgValues, 5, candidates);
   }
-
-  const adblueMatch = text.match(
-    new RegExp(`adblue[\\s\\S]{0,160}?${QUANTITY_PATTERN}\\s*[lLI|1]?`, 'i'),
-  );
-  if (adblueMatch) {
-    const liters = tryValue(parseQuantityNumber(adblueMatch[1]), kgValues);
-    if (liters) return liters;
-  }
-
   for (const match of text.matchAll(new RegExp(`${QUANTITY_PATTERN}${LITER_UNIT}`, 'gi'))) {
-    const liters = tryValue(parseQuantityNumber(match[1]), kgValues);
-    if (liters) return liters;
+    addCandidate(candidates, parseQuantityNumber(match[1]), 12, true, kgValues);
   }
 
-  for (const match of text.matchAll(new RegExp(`${QUANTITY_PATTERN}(?:\\s+1(?!\\d)|\\s+I(?!\\d)|\\s+\\|)`, 'g'))) {
-    const liters = tryValue(parseQuantityNumber(match[1]), kgValues);
-    if (liters) return liters;
+  // 5) Gdy jest Frachtgewicht — kandydat z gęstości AdBlue
+  if (freightKg != null) {
+    const expected = expectedLitersFromKg(freightKg);
+    if (isTypicalUnloadLiters(expected)) {
+      const compact = text.replace(/[.\s]/g, '');
+      const appears = compact.includes(String(expected));
+      addCandidate(candidates, expected, appears ? 60 : 25, false, kgValues);
+    }
   }
 
-  const allQuantities = lines
-    .filter((line) => !/\b(?:NL|DE|PL|BE|FR|AT|CH)\s+\d{4,5}\b/i.test(line))
-    .flatMap((line) => [...line.matchAll(new RegExp(QUANTITY_PATTERN, 'g'))])
-    .map((m) => parseQuantityNumber(m[1]))
-    .filter((n) => isLikelyQuantity(n) && !kgValues.has(n));
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score || a.value - b.value);
+  if (ranked.length > 0) {
+    const best = ranked[0];
+    // Gdy mamy kg i najlepszy wynik słabo pasuje, a expected z gęstości jest w kandydatach — bierz expected
+    if (freightKg != null) {
+      const expected = expectedLitersFromKg(freightKg);
+      const expectedCand = candidates.get(expected);
+      if (
+        expectedCand &&
+        !litersMatchKg(best.value, freightKg) &&
+        litersMatchKg(expected, freightKg) &&
+        expectedCand.score >= best.score - 20
+      ) {
+        return expected;
+      }
+    }
+    return best.value;
+  }
 
-  if (allQuantities.length === 1) return allQuantities[0];
-  if (allQuantities.length >= 2) {
-    const sorted = [...new Set(allQuantities)].sort((a, b) => a - b);
-    if (sorted[0] < sorted[1]) return sorted[0];
+  // Ostateczny fallback: litry wyliczone z kg (AdBlue)
+  if (freightKg != null) {
+    const expected = expectedLitersFromKg(freightKg);
+    if (isTypicalUnloadLiters(expected)) return expected;
   }
 
   return 0;

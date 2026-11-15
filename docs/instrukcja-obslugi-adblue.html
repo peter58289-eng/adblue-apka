@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <title>Instrukcja obsługi aplikacji AdBlue</title>
+  <style>
+    @page { margin: 18mm 15mm; }
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 11pt;
+      line-height: 1.55;
+      color: #1a1a1a;
+      max-width: 100%;
+      margin: 0;
+      padding: 0;
+    }
+    h1 {
+      color: #1565c0;
+      font-size: 22pt;
+      border-bottom: 2px solid #1565c0;
+      padding-bottom: 8px;
+      margin-top: 0;
+      page-break-after: avoid;
+    }
+    h2 {
+      color: #1976d2;
+      font-size: 14pt;
+      margin-top: 1.4em;
+      page-break-after: avoid;
+    }
+    h3 {
+      color: #333;
+      font-size: 12pt;
+      page-break-after: avoid;
+    }
+    p, li { orphans: 3; widows: 3; }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 0.8em 0 1.2em;
+      font-size: 10pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #bbb;
+      padding: 7px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #e3f2fd; font-weight: 600; }
+    tr:nth-child(even) td { background: #fafafa; }
+    hr {
+      border: none;
+      border-top: 1px solid #ddd;
+      margin: 1.5em 0;
+    }
+    pre {
+      background: #f5f5f5;
+      border: 1px solid #e0e0e0;
+      border-radius: 4px;
+      padding: 12px 14px;
+      font-size: 10pt;
+      white-space: pre-wrap;
+      page-break-inside: avoid;
+    }
+    code {
+      background: #f0f0f0;
+      padding: 1px 4px;
+      border-radius: 3px;
+      font-size: 0.95em;
+    }
+    strong { color: #111; }
+    em { color: #555; }
+    ul, ol { padding-left: 1.4em; }
+    li { margin: 0.25em 0; }
+  </style>
+</head>
+<body>
+<h1>Instrukcja obsługi aplikacji AdBlue</h1>
+<p><strong>Wersja aplikacji:</strong> 1.0.0<br><strong>Data instrukcji:</strong> czerwiec 2026</p>
+<hr>
+<h2>1. Czym jest aplikacja?</h2>
+<p>Aplikacja <strong>AdBlue</strong> służy kierowcom i dyspozytorom do prowadzenia <strong>tur transportowych</strong> z produktem AdBlue. Umożliwia:</p>
+<ul>
+<li>rejestrowanie <strong>załadunków</strong> i <strong>rozładunków</strong>,</li>
+<li>skanowanie <strong>zleceń rozładunku</strong> aparatem (OCR — odczyt tekstu ze zdjęcia),</li>
+<li>śledzenie <strong>stanu zbiornika</strong> (ile litrów zostało),</li>
+<li><strong>nawigację</strong> do adresów (Google Maps, TomTom),</li>
+<li><strong>dokumentację</strong> miejsca (notatki, zdjęcia),</li>
+<li><strong>archiwum</strong> zakończonych tur i <strong>eksport raportu PDF</strong>.</li>
+</ul>
+<p>Dane są zapisywane <strong>lokalnie na telefonie</strong> (nie wymagają stałego internetu do pracy).</p>
+<hr>
+<h2>2. Instalacja i uruchomienie</h2>
+<h3>Wersja dla siebie i znajomych (APK)</h3>
+<ol>
+<li>Pobierz plik <strong>APK</strong> z linku otrzymanego po buildzie EAS (Expo).</li>
+<li>Na telefonie zezwól na instalację z <strong>nieznanego źródła</strong>, jeśli Android o to poprosi.</li>
+<li>Zainstaluj i uruchom aplikację <strong>adblue-apka</strong>.</li>
+</ol>
+<h3>Wersja deweloperska (Expo Go)</h3>
+<ul>
+<li>Można testować przez <strong>Expo Go</strong>, ale niektóre funkcje (dyktowanie notatek, pełna nawigacja TomTom) działają <strong>lepiej w zainstalowanym APK</strong>.</li>
+</ul>
+<h3>Wymagane uprawnienia</h3>
+<p>Przy pierwszym użyciu aplikacja może poprosić o:</p>
+<table>
+<thead>
+<tr>
+<th>Uprawnienie</th>
+<th>Do czego</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Aparat</strong></td>
+<td>Skanowanie zleceń, zdjęcia dokumentacji</td>
+</tr>
+<tr>
+<td><strong>Galeria</strong></td>
+<td>Dodawanie zdjęć z pamięci</td>
+</tr>
+<tr>
+<td><strong>Lokalizacja</strong></td>
+<td>Nawigacja TomTom</td>
+</tr>
+<tr>
+<td><strong>Mikrofon</strong></td>
+<td>Dyktowanie notatek (tylko w buildzie natywnym)</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>3. Ekran główny — trzy zakładki</h2>
+<p>U góry ekranu znajdują się trzy zakładki:</p>
+<table>
+<thead>
+<tr>
+<th>Zakładka</th>
+<th>Opis</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Aktywna tura</strong></td>
+<td>Bieżąca tura w trasie — załadunki, rozładunki, zakończenie</td>
+</tr>
+<tr>
+<td><strong>Kolejna tura</strong></td>
+<td>Tura <strong>przygotowana</strong> z wyprzedzeniem (zeskanowane zlecenia przed zakończeniem bieżącej)</td>
+</tr>
+<tr>
+<td><strong>Archiwum</strong></td>
+<td>Lista zakończonych tur, podgląd, PDF, usuwanie</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>4. Pasek informacji o turze</h2>
+<p>Gdy aktywna jest tura, pod zakładkami widać <strong>pasek statusu</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Pole</th>
+<th>Znaczenie</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Tura #</strong></td>
+<td>Numer bieżącej tury, data i nr załadunku</td>
+</tr>
+<tr>
+<td><strong>Zbiornik</strong></td>
+<td>Szacowana ilość AdBlue w cysternie</td>
+</tr>
+<tr>
+<td><strong>Plan</strong></td>
+<td>Suma planowanych litrów na wszystkich rozładunkach</td>
+</tr>
+<tr>
+<td><strong>Rozł.</strong></td>
+<td>Suma litrów już rozładowanych</td>
+</tr>
+<tr>
+<td><strong>Zostało</strong></td>
+<td>Ile AdBlue pozostało (czerwony kolor, gdy mniej niż 1000 L)</td>
+</tr>
+</tbody></table>
+<p>Przy <strong>Zbiornik</strong> może być ikona <strong>✎</strong> — służy do <strong>ręcznej korekty</strong> ilości (patrz rozdział 12).</p>
+<hr>
+<h2>5. Rozpoczęcie nowej tury</h2>
+<ol>
+<li>Wejdź w zakładkę <strong>Aktywna tura</strong>.</li>
+<li>Jeśli nie ma aktywnej tury, naciśnij <strong>▶ Rozpocznij nową turę</strong>.</li>
+<li>W oknie potwierdzenia wybierz <strong>Rozpocznij turę</strong>.</li>
+<li>Jeśli z poprzedniej tury została <strong>reszta AdBlue</strong>, aplikacja ją pokaże — zostanie uwzględniona przy pierwszym załadunku.</li>
+</ol>
+<p><strong>Wskazówka:</strong> Możesz najpierw <strong>zeskanować zlecenia rozładunku</strong>, a załadunek dodać później.</p>
+<hr>
+<h2>6. Załadunki</h2>
+<p>Sekcja <strong>📦 Załadunki</strong> — naciśnij nagłówek, aby rozwinąć/zwinąć formularz.</p>
+<h3>6.1. Rejestracja pojazdu</h3>
+<ul>
+<li><strong>Ciągnik</strong> i <strong>Naczepa</strong> — wpisz numery rejestracyjne (domyślny prefiks: <code>HEI DA </code>).</li>
+<li>Zapis następuje po zakończeniu edycji pola.</li>
+</ul>
+<h3>6.2. Dodanie załadunku</h3>
+<ol>
+<li>Rozwiń sekcję Załadunki.</li>
+<li>Ustaw <strong>datę</strong> i <strong>godzinę</strong> załadunku.</li>
+<li>Wpisz <strong>Nr załadunku</strong> (np. z dokumentu).</li>
+<li>Wpisz <strong>Miejsce załadunku</strong> (np. Neuss).</li>
+<li>Przy <strong>pierwszym</strong> załadunku tury możesz wpisać <strong>Resztę z poprzedniej tury [L]</strong>.</li>
+<li>Wpisz <strong>Ilość załadowana [L]</strong>.</li>
+<li>Naciśnij <strong>💾 Zapisz załadunek</strong>.</li>
+</ol>
+<h3>6.3. Karta załadunku (lista)</h3>
+<p>Każdy zapisany załadunek pojawia się jako <strong>karta</strong>:</p>
+<ul>
+<li><strong>Domyślnie zwinięta</strong> — widać: miejsce, nr, datę, godzinę, litry.</li>
+<li><strong>Rozwiń</strong> — pełny widok z notatkami i zdjęciami.</li>
+<li><strong>Edytuj</strong> / <strong>Usuń</strong> — zmiana lub usunięcie wpisu.</li>
+</ul>
+<h3>6.4. Dokumentacja załadunku</h3>
+<p>Po rozwinięciu karty: <strong>Rozwiń · Notatki i zdjęcia</strong></p>
+<ul>
+<li><strong>Notatka</strong> — opis usterek, uwag ze stacji.</li>
+<li><strong>🎤 Dyktuj</strong> — dyktowanie notatki (wymaga builda APK, nie działa w Expo Go).</li>
+<li><strong>📷 Dodaj zdjęcie</strong> — aparat lub galeria (max 12 zdjęć).</li>
+<li>Dotknij <strong>miniaturę</strong>, aby powiększyć zdjęcie (szczypnięcie = zoom).</li>
+</ul>
+<hr>
+<h2>7. Rozładunki</h2>
+<p>Sekcja <strong>Rozładunki</strong> — lista zleceń do realizacji (max <strong>30</strong> na turę).</p>
+<h3>7.1. Dodawanie rozładunku — skan zlecenia</h3>
+<ol>
+<li>Naciśnij <strong>Zeskanuj zlecenie</strong>.</li>
+<li>Aparat zrobi zdjęcie dokumentu zlecenia.</li>
+<li>Aplikacja <strong>odczyta adres i planowane litry</strong> (OCR).</li>
+<li>Sprawdź i popraw dane w oknie:<ul>
+<li><strong>Adres rozładunku</strong></li>
+<li><strong>Planowane litry [L]</strong></li>
+</ul>
+</li>
+<li>Wybierz:<ul>
+<li><strong>Dodaj i skanuj kolejny</strong> — zapisuje i od razu skanuje następne zlecenie,</li>
+<li><strong>Dodaj i wróć</strong> — zapisuje i wraca do listy.</li>
+</ul>
+</li>
+</ol>
+<p>Jeśli OCR nie odczyta poprawnie — wpisz adres i litry ręcznie.</p>
+<h3>7.2. Karta rozładunku — pełny widok</h3>
+<table>
+<thead>
+<tr>
+<th>Element</th>
+<th>Opis</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Status</strong></td>
+<td>Oczekujący / Przyjazd / Rozładowany</td>
+</tr>
+<tr>
+<td><strong>↑ ↓</strong></td>
+<td>Zmiana kolejności rozładunków na liście</td>
+</tr>
+<tr>
+<td><strong>Edytuj</strong></td>
+<td>Zmiana adresu lub planowanych litrów</td>
+</tr>
+<tr>
+<td><strong>Usuń</strong></td>
+<td>Usunięcie rozładunku (z potwierdzeniem)</td>
+</tr>
+<tr>
+<td><strong>Google Maps</strong></td>
+<td>Otwiera nawigację Google</td>
+</tr>
+<tr>
+<td><strong>TomTom</strong></td>
+<td>Otwiera nawigację TomTom (wymaga zainstalowanej aplikacji TomTom)</td>
+</tr>
+<tr>
+<td><strong>Plan</strong></td>
+<td>Planowana ilość litrów</td>
+</tr>
+<tr>
+<td><strong>Przyjazd</strong></td>
+<td>Oznacza dotarcie na miejsce (status „w drodze”)</td>
+</tr>
+<tr>
+<td><strong>Rozładowane [l]</strong></td>
+<td>Wpisz faktyczną ilość i naciśnij <strong>Zapisz</strong></td>
+</tr>
+<tr>
+<td><strong>Różnica</strong></td>
+<td>Różnica między planem a faktyczną ilością</td>
+</tr>
+</tbody></table>
+<h3>7.3. Zwinięta karta (po zapisaniu litrów)</h3>
+<p>Po zapisaniu rozładunku karta <strong>automatycznie się zwija</strong>. Widać:</p>
+<ul>
+<li>pełny <strong>adres</strong>,</li>
+<li><strong>Plan</strong>, <strong>Rozładowano</strong>, <strong>Różnica</strong>, <strong>godzina zakończenia</strong>,</li>
+<li>informację o dokumentacji (jeśli jest).</li>
+</ul>
+<p>Naciśnij <strong>Rozwiń</strong>, aby edytować lub zobaczyć szczegóły.</p>
+<h3>7.4. Dokumentacja rozładunku</h3>
+<p>Tak samo jak przy załadunku: notatki, zdjęcia, dyktowanie.</p>
+<hr>
+<h2>8. Kolejna tura (przygotowana)</h2>
+<p>Umożliwia <strong>przygotowanie następnej tury</strong>, gdy jeszcze jedziesz obecną.</p>
+<ol>
+<li>W <strong>Aktywnej turze</strong> naciśnij <strong>➕ Dodaj kolejną turę</strong> (na dole ekranu).</li>
+<li>Przejdź do zakładki <strong>Kolejna tura</strong>.</li>
+<li>Skanuj zlecenia i opcjonalnie dodawaj załadunki — dane zapisują się w tury <strong>przygotowanej</strong>.</li>
+<li>Po <strong>zakończeniu bieżącej tury</strong> przygotowana tura staje się <strong>aktywna</strong>.</li>
+</ol>
+<p><strong>Anulowanie:</strong> przycisk <strong>Anuluj</strong> w banerze lub <strong>✕ Anuluj dodawanie tury</strong> na dole.</p>
+<hr>
+<h2>9. Zakończenie tury</h2>
+<ol>
+<li>Upewnij się, że wszystkie rozładunki mają wpisane litry.</li>
+<li>Naciśnij <strong>✓ Zakończ turę i zapisz w archiwum</strong>.</li>
+<li>Potwierdź w oknie dialogowym.</li>
+</ol>
+<p>Aplikacja:</p>
+<ul>
+<li>zapisze turę w <strong>Archiwum</strong>,</li>
+<li>zapamięta <strong>pozostałą ilość AdBlue</strong> na następną turę,</li>
+<li>jeśli jest <strong>tura przygotowana</strong> — aktywuje ją automatycznie.</li>
+</ul>
+<hr>
+<h2>10. Archiwum</h2>
+<p>Zakładka <strong>Archiwum</strong> — lista zakończonych tur.</p>
+<table>
+<thead>
+<tr>
+<th>Akcja</th>
+<th>Opis</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Naciśnij turę</strong></td>
+<td>Podgląd szczegółów (załadunki, rozładunki, przebieg trasy)</td>
+</tr>
+<tr>
+<td><strong>📄</strong> (przy liście)</td>
+<td>Szybki eksport PDF</td>
+</tr>
+<tr>
+<td><strong>📄 Generuj PDF</strong> (w podglądzie)</td>
+<td>Pełny raport tury</td>
+</tr>
+<tr>
+<td><strong>🗑</strong></td>
+<td>Trwałe usunięcie tury z archiwum</td>
+</tr>
+</tbody></table>
+<h3>Raport PDF zawiera:</h3>
+<ul>
+<li>dane tury (daty, rejestracje, reszta z poprzedniej tury),</li>
+<li>tabelę załadunków i rozładunków,</li>
+<li>notatki,</li>
+<li>zdjęcia dokumentacji,</li>
+<li>podsumowanie litrów.</li>
+</ul>
+<p>Po naciśnięciu <strong>Generuj PDF</strong> pojawi się okno postępu, potem menu udostępniania (Zapisz na Dysku, Gmail itd.).</p>
+<hr>
+<h2>11. Anulowanie tury (tylko na starcie)</h2>
+<p><strong>✕ Anuluj dodawanie tury</strong> — dostępne tylko gdy:</p>
+<ul>
+<li>jesteś w <strong>Aktywnej turze</strong>,</li>
+<li><strong>nie rozładowałeś jeszcze żadnych litrów</strong>.</li>
+</ul>
+<p>Usuwa całą turę i wszystkie wpisane dane.</p>
+<hr>
+<h2>12. Korekta ilości w zbiorniku</h2>
+<p>Gdy rzeczywista ilość w cysternie <strong>różni się</strong> od sumy załadunków:</p>
+<ol>
+<li>Naciśnij ikonę <strong>✎</strong> przy polu <strong>Zbiornik</strong> na pasku statusu.</li>
+<li>Wpisz <strong>rzeczywistą ilość [L]</strong>.</li>
+<li>Naciśnij <strong>💾 Zapisz korektę</strong>.</li>
+</ol>
+<p>Przy skorygowanej wartości obok litrów pojawi się <strong>*</strong>.</p>
+<p><strong>Przywróć z załadunków</strong> — cofa ręczną korektę i wraca do sumy z załadunków.</p>
+<hr>
+<h2>13. Typowy przebieg pracy (krok po kroku)</h2>
+<pre><code>1. Rozpocznij nową turę
+2. (Opcjonalnie) Dodaj kolejną turę do przygotowania
+3. Zeskanuj zlecenia rozładunku (aparat)
+4. Po załadunku — dodaj wpis załadunku (nr, miejsce, litry)
+5. Jedź do pierwszego rozładunku → Google Maps / TomTom
+6. Na miejscu → Przyjazd
+7. Po rozładunku → wpisz litry → Zapisz
+8. Dodaj notatki/zdjęcia jeśli trzeba
+9. Powtarzaj pkt 5–8 dla kolejnych adresów
+10. Zakończ turę → archiwum + PDF
+</code></pre>
+<hr>
+<h2>14. Rozwiązywanie problemów</h2>
+<table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>Co zrobić</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>OCR źle odczytał adres</td>
+<td>Edytuj rozładunek ręcznie</td>
+</tr>
+<tr>
+<td>TomTom nie otwiera się</td>
+<td>Zainstaluj TomTom GO na telefonie; użyj Google Maps</td>
+</tr>
+<tr>
+<td>Dyktowanie nie działa</td>
+<td>Użyj zainstalowanego APK (nie Expo Go)</td>
+</tr>
+<tr>
+<td>PDF się nie generuje</td>
+<td>Poczekaj na modal postępu; przy wielu zdjęciach może trwać 1–2 min</td>
+</tr>
+<tr>
+<td>Brak miejsca na zdjęcia</td>
+<td>Max 12 zdjęć na załadunek/rozładunek</td>
+</tr>
+<tr>
+<td>Limit rozładunków</td>
+<td>Max 30 rozładunków na jedną turę</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>15. Kontakt i aktualizacje</h2>
+<ul>
+<li><strong>Aktualizacja APK:</strong> pobierz nowy plik APK i zainstaluj (ta sama aplikacja, ten sam ID pakietu).</li>
+<li><strong>Dane:</strong> przechowywane na telefonie — przy <strong>odinstalowaniu</strong> aplikacji dane zostaną usunięte. Przed usunięciem wygeneruj <strong>PDF</strong> z archiwum.</li>
+</ul>
+<hr>
+<p><em>Koniec instrukcji.</em></p>
+
+</body>
+</html>

@@ -13,7 +13,9 @@ function mediaDir(tourId: string): string | null {
 export async function persistTourPhoto(
   sourceUri: string,
   tourId: string,
-  prefix: 'loading' | 'unloading',
+  prefix: 'loading' | 'unloading' | 'workday',
+  kind: 'image' | 'video' | 'pdf' = 'image',
+  name?: string,
 ): Promise<TourAttachment> {
   const dir = mediaDir(tourId);
   if (!dir) {
@@ -22,7 +24,17 @@ export async function persistTourPhoto(
 
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
   const extMatch = sourceUri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
-  const ext = extMatch?.[1]?.toLowerCase() === 'png' ? 'png' : 'jpg';
+  const rawExt = extMatch?.[1]?.toLowerCase() ?? (kind === 'video' ? 'mp4' : kind === 'pdf' ? 'pdf' : 'jpg');
+  const ext =
+    kind === 'video'
+      ? rawExt === 'mov' || rawExt === 'mp4' || rawExt === 'm4v'
+        ? rawExt
+        : 'mp4'
+      : kind === 'pdf'
+        ? 'pdf'
+        : rawExt === 'png'
+          ? 'png'
+          : 'jpg';
   const dest = `${dir}${prefix}-${newId()}.${ext}`;
   await FileSystem.copyAsync({ from: sourceUri, to: dest });
 
@@ -30,6 +42,8 @@ export async function persistTourPhoto(
     id: newId(),
     uri: dest,
     createdAt: new Date().toISOString(),
+    kind,
+    name: name?.trim() || undefined,
   };
 }
 

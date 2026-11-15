@@ -13,6 +13,22 @@ export function calcTotalPlannedUnloadings(unloadings: UnloadingOrder[]): number
   return unloadings.reduce((sum, o) => sum + (o.plannedLiters || 0), 0);
 }
 
+export function isUnloadingPending(order: UnloadingOrder): boolean {
+  return order.status !== 'completed' && !(order.actualLiters > 0);
+}
+
+/** Suma planowanych litrów na rozładunkach jeszcze niezrealizowanych. */
+export function calcRemainingPlannedUnloadings(unloadings: UnloadingOrder[]): number {
+  return unloadings
+    .filter(isUnloadingPending)
+    .reduce((sum, o) => sum + (o.plannedLiters || 0), 0);
+}
+
+/** Zostało w zbiorniku minus plan na pozostałe rozładunki (dodatnie = nadwyżka, ujemne = brakuje). */
+export function calcTankPlanDifference(tour: Tour): number {
+  return calcRemaining(tour) - calcRemainingPlannedUnloadings(tour.unloadings);
+}
+
 export function getPrimaryLoading(tour: Tour): LoadingInfo | null {
   if (tour.loadings.length === 0) return null;
   return [...tour.loadings].sort((a, b) => a.dateTime.localeCompare(b.dateTime))[0];
@@ -75,10 +91,20 @@ export function normalizeUnloading(order: UnloadingOrder): UnloadingOrder {
     else if (order.arrivedAt) status = 'en_route';
     else status = 'pending';
   }
+  const latitude =
+    typeof order.latitude === 'number' && Number.isFinite(order.latitude)
+      ? order.latitude
+      : undefined;
+  const longitude =
+    typeof order.longitude === 'number' && Number.isFinite(order.longitude)
+      ? order.longitude
+      : undefined;
   return {
     ...order,
     status,
     sortOrder: order.sortOrder ?? 0,
+    latitude,
+    longitude,
     completedAt: order.completedAt ?? (order as { actualRecordedAt?: string }).actualRecordedAt,
     note: order.note?.trim() || undefined,
     photos: normalizeAttachments(order.photos),
@@ -97,6 +123,10 @@ export function normalizeTour(tour: Tour, allTours: Tour[] = []): Tour {
     loadings: (tour.loadings ?? []).map((l) => ({
       ...l,
       loadingNumber: l.loadingNumber ?? '',
+      address: l.address?.trim() || undefined,
+      latitude: typeof l.latitude === 'number' && Number.isFinite(l.latitude) ? l.latitude : undefined,
+      longitude:
+        typeof l.longitude === 'number' && Number.isFinite(l.longitude) ? l.longitude : undefined,
       note: l.note?.trim() || undefined,
       photos: normalizeAttachments(l.photos),
     })),

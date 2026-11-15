@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AppStorage,
@@ -10,6 +10,8 @@ import {
 } from '../types/tour';
 import {
   calcRemaining,
+  calcRemainingPlannedUnloadings,
+  calcTankPlanDifference,
   calcTotalAvailable,
   calcTotalAvailableRaw,
   calcTotalLoaded,
@@ -45,6 +47,8 @@ export function useTours() {
     activeTourId: null,
     tours: [],
   });
+  const storageRef = useRef(storage);
+  storageRef.current = storage;
   const [isLoading, setIsLoading] = useState(true);
   const [workingTourId, setWorkingTourId] = useState<string | null>(null);
 
@@ -54,6 +58,7 @@ export function useTours() {
       const data = await loadAppStorage();
       if (active) {
         setStorage(data);
+        storageRef.current = data;
         setIsLoading(false);
         const activeTour = getActiveTour(data);
         const prepared = getPreparedTours(data);
@@ -66,11 +71,9 @@ export function useTours() {
   }, []);
 
   const persist = useCallback(async (updater: (prev: AppStorage) => AppStorage) => {
-    let next!: AppStorage;
-    setStorage((prev) => {
-      next = updater(prev);
-      return next;
-    });
+    const next = updater(storageRef.current);
+    storageRef.current = next;
+    setStorage(next);
     await saveAppStorage(next);
     return next;
   }, []);
@@ -130,6 +133,16 @@ export function useTours() {
 
   const remainingLiters = useMemo(
     () => (workingTour ? calcRemaining(workingTour) : 0),
+    [workingTour],
+  );
+
+  const remainingPlannedUnloadings = useMemo(
+    () => (workingTour ? calcRemainingPlannedUnloadings(workingTour.unloadings) : 0),
+    [workingTour],
+  );
+
+  const tankPlanDifference = useMemo(
+    () => (workingTour ? calcTankPlanDifference(workingTour) : 0),
     [workingTour],
   );
 
@@ -214,7 +227,9 @@ export function useTours() {
 
   const completeTour = useCallback(async (): Promise<string | null> => {
     const now = new Date().toISOString();
-    const next = await persist((prev) => {
+    let nextPreparedId: string | null = null;
+
+    await persist((prev) => {
       const activeId = prev.activeTourId;
       if (!activeId) return prev;
 
@@ -229,25 +244,35 @@ export function useTours() {
 
       const prepared = getPreparedTours(nextStorage);
       if (prepared.length > 0) {
-        const toActivate = prepared[0];
-        nextStorage = {
-          ...updateTour(nextStorage, toActivate.id, (t) => ({
-            ...t,
-            status: 'active',
-            carryOverLiters: t.carryOverLiters > 0 ? t.carryOverLiters : remainingOnComplete,
-          })),
-          activeTourId: toActivate.id,
-        };
-        return nextStorage;
+        const nextPrepared = prepared[0];
+        nextPreparedId = nextPrepared.id;
+        nextStorage = updateTour(nextStorage, nextPrepared.id, (t) => ({
+          ...t,
+          carryOverLiters: t.carryOverLiters > 0 ? t.carryOverLiters : remainingOnComplete,
+        }));
       }
 
       return { ...nextStorage, activeTourId: null };
     });
 
-    const newActiveId = next.activeTourId;
-    setWorkingTourId(newActiveId);
-    return newActiveId;
+    setWorkingTourId(nextPreparedId);
+    return nextPreparedId;
   }, [persist]);
+
+  const activatePreparedTour = useCallback(
+    async (id: string) => {
+      await persist((prev) => {
+        const target = prev.tours.find((t) => t.id === id);
+        if (!target || target.status !== 'prepared') return prev;
+        return {
+          ...updateTour(prev, id, (t) => ({ ...t, status: 'active' as const })),
+          activeTourId: id,
+        };
+      });
+      setWorkingTourId(id);
+    },
+    [persist],
+  );
 
   const updateWorkingTour = useCallback(
     async (updater: (tour: Tour) => Tour) => {
@@ -273,7 +298,20 @@ export function useTours() {
     async (id: string, updates: Partial<Omit<LoadingInfo, 'id'>>) => {
       await updateWorkingTour((t) => ({
         ...t,
-        loadings: t.loadings.map((l) => (l.id === id ? { ...l, ...updates } : l)),
+        loadings: t.loadings.map((l) => {
+          if (l.id !== id) return l;
+          const next: LoadingInfo = { ...l, ...updates };
+          if ('address' in updates && !updates.address?.trim()) {
+            next.address = undefined;
+          }
+          if ('latitude' in updates || 'longitude' in updates) {
+            if (updates.latitude == null || updates.longitude == null) {
+              next.latitude = undefined;
+              next.longitude = undefined;
+            }
+          }
+          return next;
+        }),
       }));
     },
     [updateWorkingTour],
@@ -304,8 +342,8 @@ export function useTours() {
     async (tractorRegistration: string, trailerRegistration: string) => {
       await updateWorkingTour((t) => ({
         ...t,
-        tractorRegistration: tractorRegistration.trim(),
-        trailerRegistration: trailerRegistration.trim(),
+        tractorRegistration: tractorRegistration,
+        trailerRegistration: trailerRegistration,
       }));
     },
     [updateWorkingTour],
@@ -350,7 +388,17 @@ export function useTours() {
     async (id: string, updates: Partial<UnloadingOrder>) => {
       await updateWorkingTour((t) => ({
         ...t,
-        unloadings: t.unloadings.map((o) => (o.id === id ? { ...o, ...updates } : o)),
+        unloadings: t.unloadings.map((o) => {
+          if (o.id !== id) return o;
+          const next: UnloadingOrder = { ...o, ...updates };
+          if ('latitude' in updates || 'longitude' in updates) {
+            if (updates.latitude == null || updates.longitude == null) {
+              next.latitude = undefined;
+              next.longitude = undefined;
+            }
+          }
+          return next;
+        }),
       }));
     },
     [updateWorkingTour],
@@ -436,6 +484,8 @@ export function useTours() {
     totalPlannedUnloadings,
     totalUnloaded,
     remainingLiters,
+    remainingPlannedUnloadings,
+    tankPlanDifference,
     sortedUnloadings,
     hasLoadings,
     canAddMoreUnloadings,
@@ -446,6 +496,7 @@ export function useTours() {
     cancelActiveTour,
     removeArchivedTour,
     completeTour,
+    activatePreparedTour,
     addLoading,
     updateLoading,
     setTourCarryOver,

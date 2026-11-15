@@ -1,29 +1,42 @@
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useEffect, useState } from 'react';
+import * as Location from 'expo-location';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 
+import { AppMenu } from './components/AppMenu';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { LoadingCard } from './components/LoadingCard';
+import { PreparedTourCard } from './components/PreparedTourCard';
+import { PreparedTourStats } from './components/PreparedTourStats';
+import { TourRouteMap } from './components/TourRouteMap';
 import { UnloadingCard } from './components/UnloadingCard';
+import { WorkDaysScreen } from './components/WorkDaysScreen';
+import { FuelingsScreen } from './components/FuelingsScreen';
+import { AppThemeProvider, useAppTheme } from './contexts/AppThemeContext';
 import { useTours } from './hooks/use-tours';
+import { createAppStyles } from './styles/create-app-styles';
 import { DEFAULT_VEHICLE_REG_PREFIX, formatDatePL, formatDateTimePL, formatTimePL, LoadingInfo, Tour, UnloadingOrder } from './types/tour';
 import { getSortedUnloadings, calcTotalAvailableRaw, hasTankLitersOverride, isPrimaryLoadingSlot } from './utils/tour-calc';
 import { extractOrderFromPhoto, isExtractedOrderComplete } from './utils/extract-order';
+import { hasLoadingMapData } from './utils/tour-map';
 import { exportTourPdf } from './utils/tour-pdf';
 
-type Screen = 'active' | 'next' | 'archive' | 'archive-detail';
+type Screen = 'active' | 'work-time' | 'fueling' | 'next' | 'archive' | 'archive-detail' | 'menu';
 
 function parsePlannedInput(text: string): number {
   return parseFloat(text.replace(',', '.').replace(/\s/g, '')) || 0;
@@ -38,6 +51,8 @@ function TankEditIconButton({
   variant: 'onDark' | 'onLight';
   inline?: boolean;
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createAppStyles(colors), [colors]);
   const isLight = variant === 'onLight';
   return (
     <TouchableOpacity
@@ -77,6 +92,8 @@ function StatusHeader({
   plannedUnloadings,
   totalUnloaded,
   remainingLiters,
+  remainingPlannedUnloadings,
+  tankPlanDifference,
   onEditTankLiters,
   tankCorrected,
 }: {
@@ -85,151 +102,119 @@ function StatusHeader({
   plannedUnloadings: number;
   totalUnloaded: number;
   remainingLiters: number;
+  remainingPlannedUnloadings: number;
+  tankPlanDifference: number;
   onEditTankLiters?: () => void;
   tankCorrected?: boolean;
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createAppStyles(colors), [colors]);
   const loadingAt = getPrimaryLoadingDateTime(tour);
   const loadingNumbers = getLoadingNumbersLabel(tour);
+  const diffPositive = tankPlanDifference > 0;
+  const diffNegative = tankPlanDifference < 0;
+  const diffHint = diffPositive ? 'ponad plan' : diffNegative ? 'brakuje' : 'zgodnie z planem';
+  const diffColor = diffPositive ? colors.diffPositive : diffNegative ? colors.diffNegative : colors.diffNeutral;
+  const diffBg = diffPositive ? colors.successBg : diffNegative ? colors.dangerBg : colors.statTile;
+  const diffPrefix = diffPositive ? '+' : '';
 
   return (
     <View style={styles.statusBar}>
-      <Text style={styles.statusTitle}>Tura #{tour.tourNumber}</Text>
-      <Text style={styles.statusMeta}>
-        {formatDatePL(loadingAt)} · {formatTimePL(loadingAt)}
-        {loadingNumbers !== '—' ? ` · Nr ${loadingNumbers}` : ''}
-      </Text>
-
-      <View style={styles.statusStatsRow}>
-        <View style={styles.statusStatItem}>
-          <View style={styles.statusStatLabelRow}>
-            <Text style={styles.statusStatLabel}>Zbiornik</Text>
-            {onEditTankLiters && (
-              <TankEditIconButton onPress={onEditTankLiters} variant="onLight" inline />
-            )}
-          </View>
-          <Text style={styles.statusStatValue} numberOfLines={1} adjustsFontSizeToFit>
-            {tankLiters.toLocaleString('pl-PL')} L{tankCorrected ? '*' : ''}
-          </Text>
-        </View>
-        <View style={styles.statusStatItem}>
-          <Text style={styles.statusStatLabel}>Plan</Text>
-          <Text style={[styles.statusStatValue, styles.statusStatValuePlan]} numberOfLines={1} adjustsFontSizeToFit>
-            {plannedUnloadings.toLocaleString('pl-PL')} L
-          </Text>
-        </View>
-        <View style={styles.statusStatItem}>
-          <Text style={styles.statusStatLabel}>Rozł.</Text>
-          <Text style={styles.statusStatValue} numberOfLines={1} adjustsFontSizeToFit>
-            {totalUnloaded.toLocaleString('pl-PL')} L
-          </Text>
-        </View>
-        <View style={[styles.statusStatItem, styles.statusStatItemHighlight]}>
-          <Text style={styles.statusStatLabel}>Zostało</Text>
-          <Text
-            style={[
-              styles.statusStatValue,
-              styles.statusStatValueRemaining,
-              { color: remainingLiters < 1000 ? '#c62828' : '#1b7a3d' },
-            ]}
-            numberOfLines={1}
-            adjustsFontSizeToFit>
-            {remainingLiters.toLocaleString('pl-PL')} L
-          </Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function PreparedTourBanner({
-  tour,
-  tankLiters,
-  plannedUnloadings,
-  onCancel,
-  onEditTankLiters,
-  tankCorrected,
-}: {
-  tour: Tour;
-  tankLiters: number;
-  plannedUnloadings: number;
-  onCancel: () => void;
-  onEditTankLiters?: () => void;
-  tankCorrected?: boolean;
-}) {
-  const loadingAt = getPrimaryLoadingDateTime(tour);
-  return (
-    <View style={styles.preparedBanner}>
-      <View style={styles.preparedBannerTop}>
-        <View style={styles.preparedBannerTitleBlock}>
-          <Text style={styles.preparedBannerTitle}>Tura #{tour.tourNumber} · Przygotowana</Text>
-          <Text style={styles.preparedBannerMeta}>
+      <View style={styles.statusHeaderRow}>
+        <Text style={styles.statusTitle}>Tura #{tour.tourNumber}</Text>
+        <View style={styles.statusMetaBlock}>
+          <Text style={styles.statusMetaRight}>
             {formatDatePL(loadingAt)} · {formatTimePL(loadingAt)}
           </Text>
+          {loadingNumbers !== '—' ? (
+            <Text style={styles.statusMetaRight}>Nr {loadingNumbers}</Text>
+          ) : null}
         </View>
-        <TouchableOpacity onPress={onCancel} hitSlop={8}>
-          <Text style={styles.preparedCancelLink}>Anuluj</Text>
-        </TouchableOpacity>
       </View>
-      <View style={styles.preparedBannerStats}>
-        <View style={styles.preparedStat}>
-          <View style={styles.statusStatLabelRow}>
-            <Text style={styles.preparedStatLabel}>Zbiornik</Text>
-            {onEditTankLiters && (
-              <TankEditIconButton onPress={onEditTankLiters} variant="onLight" inline />
-            )}
+
+      <View style={styles.statusStatsGrid}>
+        <View style={styles.statusStatsRow}>
+          <View style={styles.statusStatItem}>
+            <View style={styles.statusStatLabelRow}>
+              <Text style={styles.statusStatLabel} numberOfLines={2} adjustsFontSizeToFit>
+                Po załadowaniu
+              </Text>
+              {onEditTankLiters && (
+                <TankEditIconButton onPress={onEditTankLiters} variant="onLight" inline />
+              )}
+            </View>
+            <Text style={styles.statusStatValue} numberOfLines={1} adjustsFontSizeToFit>
+              {tankLiters.toLocaleString('pl-PL')} L{tankCorrected ? '*' : ''}
+            </Text>
           </View>
-          <Text style={styles.preparedStatValue}>
-            {tankLiters.toLocaleString('pl-PL')} L{tankCorrected ? '*' : ''}
-          </Text>
+          <View style={styles.statusStatItem}>
+            <Text style={styles.statusStatLabel} numberOfLines={2} adjustsFontSizeToFit>
+              Zaplanowane litry
+            </Text>
+            <Text style={[styles.statusStatValue, styles.statusStatValuePlan]} numberOfLines={1} adjustsFontSizeToFit>
+              {plannedUnloadings.toLocaleString('pl-PL')} L
+            </Text>
+          </View>
+          <View style={styles.statusStatItem}>
+            <Text style={styles.statusStatLabel} numberOfLines={2} adjustsFontSizeToFit>
+              Rozładowano
+            </Text>
+            <Text style={styles.statusStatValue} numberOfLines={1} adjustsFontSizeToFit>
+              {totalUnloaded.toLocaleString('pl-PL')} L
+            </Text>
+          </View>
         </View>
-        <View style={styles.preparedStat}>
-          <Text style={styles.preparedStatLabel}>Plan</Text>
-          <Text style={styles.preparedStatValue}>{plannedUnloadings.toLocaleString('pl-PL')} L</Text>
-        </View>
-        <View style={styles.preparedStat}>
-          <Text style={styles.preparedStatLabel}>Zleceń</Text>
-          <Text style={styles.preparedStatValue}>{tour.unloadings.length}</Text>
+
+        <View style={styles.statusStatsRow}>
+          <View style={[styles.statusStatItem, styles.statusStatItemHighlight]}>
+            <Text style={styles.statusStatLabel}>Zostało</Text>
+            <Text
+              style={[
+                styles.statusStatValue,
+                styles.statusStatValueRemaining,
+                { color: remainingLiters < 1000 ? colors.diffNegative : colors.diffPositive },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit>
+              {remainingLiters.toLocaleString('pl-PL')} L
+            </Text>
+          </View>
+          <View style={styles.statusStatItem}>
+            <Text style={styles.statusStatLabel} numberOfLines={2} adjustsFontSizeToFit>
+              Do rozładowania
+            </Text>
+            <Text style={[styles.statusStatValue, styles.statusStatValuePlan]} numberOfLines={1} adjustsFontSizeToFit>
+              {remainingPlannedUnloadings.toLocaleString('pl-PL')} L
+            </Text>
+          </View>
+          <View style={[styles.statusStatItem, { backgroundColor: diffBg }]}>
+            <Text style={styles.statusStatLabel}>Różnica</Text>
+            <Text
+              style={[styles.statusStatValue, styles.statusStatValueDiff, { color: diffColor }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit>
+              {diffPrefix}
+              {tankPlanDifference.toLocaleString('pl-PL')} L
+            </Text>
+            <Text style={[styles.statusStatHint, { color: diffColor }]} numberOfLines={2} adjustsFontSizeToFit>
+              {diffHint}
+            </Text>
+          </View>
         </View>
       </View>
     </View>
   );
 }
 
-function PreparedTourPicker({
-  preparedTours,
-  selectedId,
-  onSelect,
-}: {
-  preparedTours: Tour[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-}) {
-  if (preparedTours.length <= 1) return null;
-
-  return (
-    <View style={styles.preparedPicker}>
-      {preparedTours.map((t) => (
-        <TouchableOpacity
-          key={t.id}
-          style={[styles.preparedPickerChip, selectedId === t.id && styles.preparedPickerChipActive]}
-          onPress={() => onSelect(t.id)}>
-          <Text
-            style={[
-              styles.preparedPickerChipText,
-              selectedId === t.id && styles.preparedPickerChipTextActive,
-            ]}>
-            Tura #{t.tourNumber}
-          </Text>
-        </TouchableOpacity>
-      ))}
-    </View>
-  );
-}
-
-export default function App() {
+function AppContent() {
+  const { colors, mode } = useAppTheme();
+  const styles = useMemo(() => createAppStyles(colors), [colors]);
   const tours = useTours();
   const [screen, setScreen] = useState<Screen>('active');
+  const screenRef = useRef<Screen>(screen);
+  const screenHistoryRef = useRef<Screen[]>([]);
   const [detailTourId, setDetailTourId] = useState<string | null>(null);
+  const [expandedPreparedTourId, setExpandedPreparedTourId] = useState<string | null>(null);
 
   const [showStartModal, setShowStartModal] = useState(false);
 
@@ -237,6 +222,10 @@ export default function App() {
   const [loadingNumber, setLoadingNumber] = useState('');
   const [loadingDateTime, setLoadingDateTime] = useState(new Date());
   const [loadingLocation, setLoadingLocation] = useState('');
+  const [loadingAddress, setLoadingAddress] = useState('');
+  const [loadingLatitude, setLoadingLatitude] = useState<number | null>(null);
+  const [loadingLongitude, setLoadingLongitude] = useState<number | null>(null);
+  const [loadingGpsBusy, setLoadingGpsBusy] = useState(false);
   const [loadingLiters, setLoadingLiters] = useState('');
   const [loadingCarryOver, setLoadingCarryOver] = useState('0');
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -261,23 +250,96 @@ export default function App() {
 
   const { activeTour, workingTour, preparedTours, workingTourId, setWorkingTourId } = tours;
 
+  screenRef.current = screen;
+
+  const navigateScreen = useCallback((next: Screen) => {
+    setScreen((current) => {
+      if (current !== next) {
+        screenHistoryRef.current = [...screenHistoryRef.current, current].slice(-30);
+      }
+      return next;
+    });
+  }, []);
+
+  const replaceScreen = useCallback((next: Screen) => {
+    setScreen(next);
+  }, []);
+
+  const goBackScreen = useCallback((): boolean => {
+    if (screenHistoryRef.current.length === 0) return false;
+    if (screenRef.current === 'archive-detail') {
+      setDetailTourId(null);
+    }
+    const prev = screenHistoryRef.current[screenHistoryRef.current.length - 1];
+    screenHistoryRef.current = screenHistoryRef.current.slice(0, -1);
+    setScreen(prev);
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+
+    const onHardwareBack = () => {
+      if (tankEditModalVisible) {
+        setTankEditModalVisible(false);
+        return true;
+      }
+      if (scanModalVisible) {
+        setScanModalVisible(false);
+        return true;
+      }
+      if (showStartModal) {
+        setShowStartModal(false);
+        return true;
+      }
+      if (showDatePicker) {
+        setShowDatePicker(false);
+        return true;
+      }
+      if (showTimePicker) {
+        setShowTimePicker(false);
+        return true;
+      }
+      if (showLoadingForm) {
+        setShowLoadingForm(false);
+        return true;
+      }
+      return goBackScreen();
+    };
+
+    const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBack);
+    return () => sub.remove();
+  }, [
+    goBackScreen,
+    tankEditModalVisible,
+    scanModalVisible,
+    showStartModal,
+    showDatePicker,
+    showTimePicker,
+    showLoadingForm,
+  ]);
+
   useEffect(() => {
     if (screen === 'active' && activeTour && workingTourId !== activeTour.id) {
       setWorkingTourId(activeTour.id);
-    } else if (screen === 'next' && preparedTours.length > 0) {
-      const selected = preparedTours.find((t) => t.id === workingTourId);
-      if (!selected) setWorkingTourId(preparedTours[0].id);
     }
-  }, [screen, activeTour?.id, preparedTours, workingTourId, setWorkingTourId]);
+  }, [screen, activeTour?.id, workingTourId, setWorkingTourId]);
 
   useEffect(() => {
-    if (!workingTour) return;
+    if (expandedPreparedTourId && !preparedTours.some((t) => t.id === expandedPreparedTourId)) {
+      setExpandedPreparedTourId(null);
+    }
+  }, [preparedTours, expandedPreparedTourId]);
+
+  useEffect(() => {
+    if (!workingTour || showLoadingForm) return;
     setTractorReg(workingTour.tractorRegistration || DEFAULT_VEHICLE_REG_PREFIX);
     setTrailerReg(workingTour.trailerRegistration || DEFAULT_VEHICLE_REG_PREFIX);
   }, [
     workingTour?.id,
     workingTour?.tractorRegistration,
     workingTour?.trailerRegistration,
+    showLoadingForm,
   ]);
 
   const openStartTourModal = () => {
@@ -289,10 +351,6 @@ export default function App() {
     setShowStartModal(false);
     resetLoadingForm();
     setShowLoadingForm(false);
-  };
-
-  const saveVehicleRegs = async (tractor: string, trailer: string) => {
-    await tours.setTourVehicle(tractor, trailer);
   };
 
   const openTankEditModal = () => {
@@ -321,9 +379,10 @@ export default function App() {
 
   const handleCompleteTour = () => {
     const nextPrepared = preparedTours[0];
+    const remaining = tours.activeRemainingLiters.toLocaleString('pl-PL');
     const message = nextPrepared
-      ? `Pozostało ${tours.activeRemainingLiters.toLocaleString('pl-PL')} L. Po zakończeniu aktywuje się przygotowana Tura #${nextPrepared.tourNumber}.`
-      : `Pozostało ${tours.activeRemainingLiters.toLocaleString('pl-PL')} L — zostanie zapamiętane na następną turę.`;
+      ? `Pozostało ${remaining} L. Reszta zostanie przeniesiona do przygotowanej Tury #${nextPrepared.tourNumber}. Aktywuj ją w zakładce „Kolejna tura”.`
+      : `Pozostało ${remaining} L — zostanie zapamiętane na następną turę.`;
 
     Alert.alert('Zakończyć turę i zapisać w archiwum?', message, [
       { text: 'Nie', style: 'cancel' },
@@ -331,14 +390,50 @@ export default function App() {
         text: 'Zakończ turę',
         onPress: () => {
           void (async () => {
-            await tours.completeTour();
+            const preparedId = await tours.completeTour();
             setShowLoadingForm(false);
             resetLoadingForm();
-            setScreen('active');
+            setExpandedPreparedTourId(null);
+            if (preparedId) {
+              tours.setWorkingTourId(preparedId);
+            }
+            replaceScreen('active');
           })();
         },
       },
     ]);
+  };
+
+  const handleActivatePreparedTour = (tourId: string) => {
+    const tour = preparedTours.find((t) => t.id === tourId);
+    if (!tour) return;
+    if (activeTour) {
+      Alert.alert(
+        'Aktywna tura już istnieje',
+        'Zakończ bieżącą turę, zanim aktywujesz przygotowaną.',
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Aktywować turę?',
+      `${tour.label} stanie się aktywną turą i będzie dostępna w zakładce „Aktywna tura”.`,
+      [
+        { text: 'Anuluj', style: 'cancel' },
+        {
+          text: 'Aktywuj turę',
+          onPress: () => {
+            void (async () => {
+              await tours.activatePreparedTour(tourId);
+              setExpandedPreparedTourId(null);
+              resetLoadingForm();
+              setShowLoadingForm(false);
+              navigateScreen('active');
+            })();
+          },
+        },
+      ],
+    );
   };
 
   const handlePrepareTour = () => {
@@ -351,10 +446,11 @@ export default function App() {
           text: 'Dodaj kolejną turę',
           onPress: () => {
             void (async () => {
-              await tours.prepareTour();
+              const newTourId = await tours.prepareTour();
               resetLoadingForm();
               setShowLoadingForm(false);
-              setScreen('next');
+              setExpandedPreparedTourId(newTourId);
+              navigateScreen('next');
             })();
           },
         },
@@ -374,21 +470,50 @@ export default function App() {
     );
   };
 
-  const handleRemovePreparedTour = () => {
-    if (!workingTour || screen !== 'next') return;
-    confirmCancelTour(() => {
-      void (async () => {
-        if (editingLoadingId) {
-          resetLoadingForm();
-          setShowLoadingForm(false);
-        }
-            await tours.removePreparedTour(workingTour.id);
-            if (preparedTours.length <= 1) {
-              setScreen('active');
-              if (activeTour) setWorkingTourId(activeTour.id);
-            }
-      })();
-    });
+  const handleRemovePreparedTour = (tourId: string) => {
+    const tour = preparedTours.find((t) => t.id === tourId);
+    if (!tour || screen !== 'next') return;
+    Alert.alert(
+      'Usunąć turę?',
+      `Tura #${tour.tourNumber} i wszystkie wprowadzone dane zostaną usunięte.`,
+      [
+        { text: 'Nie', style: 'cancel' },
+        {
+          text: 'Usuń turę',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              if (workingTour?.id === tourId && editingLoadingId) {
+                resetLoadingForm();
+                setShowLoadingForm(false);
+              }
+              await tours.removePreparedTour(tourId);
+              if (expandedPreparedTourId === tourId) {
+                setExpandedPreparedTourId(null);
+              }
+              if (activeTour) {
+                tours.setWorkingTourId(activeTour.id);
+              } else {
+                tours.setWorkingTourId(null);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
+
+  const togglePreparedTour = (tourId: string) => {
+    if (expandedPreparedTourId === tourId) {
+      setExpandedPreparedTourId(null);
+      resetLoadingForm();
+      setShowLoadingForm(false);
+      return;
+    }
+    setExpandedPreparedTourId(tourId);
+    tours.setWorkingTourId(tourId);
+    resetLoadingForm();
+    setShowLoadingForm(false);
   };
 
   const canCancelActiveTour =
@@ -423,7 +548,7 @@ export default function App() {
               await tours.removeArchivedTour(tour.id);
               if (detailTourId === tour.id) {
                 setDetailTourId(null);
-                setScreen('archive');
+                replaceScreen('archive');
               }
             })();
           },
@@ -432,28 +557,25 @@ export default function App() {
     );
   };
 
-  const handleSelectPreparedTour = (tourId: string) => {
-    tours.setWorkingTourId(tourId);
-    resetLoadingForm();
-    setShowLoadingForm(false);
-  };
-
   const goActiveScreen = () => {
-    setScreen('active');
+    navigateScreen('active');
     setDetailTourId(null);
     if (activeTour) setWorkingTourId(activeTour.id);
   };
 
   const goNextScreen = () => {
-    setScreen('next');
+    navigateScreen('next');
     setDetailTourId(null);
-    if (preparedTours[0]) setWorkingTourId(preparedTours[0].id);
   };
 
   const resetLoadingForm = () => {
     setEditingLoadingId(null);
     setLoadingDateTime(new Date());
     setLoadingLocation('');
+    setLoadingAddress('');
+    setLoadingLatitude(null);
+    setLoadingLongitude(null);
+    setLoadingGpsBusy(false);
     setLoadingLiters('');
     setLoadingNumber('');
     setLoadingCarryOver('0');
@@ -466,13 +588,12 @@ export default function App() {
     setLoadingCarryOver(carry > 0 ? String(carry) : '0');
   };
 
-  const toggleLoadingSection = () => {
-    if (showLoadingForm) {
-      resetLoadingForm();
-      setShowLoadingForm(false);
-      return;
-    }
+  const openAddLoadingForm = () => {
     resetLoadingForm();
+    if (workingTour) {
+      setTractorReg(workingTour.tractorRegistration || DEFAULT_VEHICLE_REG_PREFIX);
+      setTrailerReg(workingTour.trailerRegistration || DEFAULT_VEHICLE_REG_PREFIX);
+    }
     if (workingTour && isPrimaryLoadingSlot(workingTour, null)) {
       prefillCarryOverForPrimary();
     }
@@ -480,10 +601,25 @@ export default function App() {
   };
 
   const handleEditLoading = (loading: LoadingInfo) => {
+    if (workingTour) {
+      setTractorReg(workingTour.tractorRegistration || DEFAULT_VEHICLE_REG_PREFIX);
+      setTrailerReg(workingTour.trailerRegistration || DEFAULT_VEHICLE_REG_PREFIX);
+    }
     setEditingLoadingId(loading.id);
     setLoadingNumber(loading.loadingNumber);
     setLoadingDateTime(new Date(loading.dateTime));
     setLoadingLocation(loading.location);
+    setLoadingAddress(loading.address ?? '');
+    setLoadingLatitude(
+      typeof loading.latitude === 'number' && Number.isFinite(loading.latitude)
+        ? loading.latitude
+        : null,
+    );
+    setLoadingLongitude(
+      typeof loading.longitude === 'number' && Number.isFinite(loading.longitude)
+        ? loading.longitude
+        : null,
+    );
     setLoadingLiters(String(loading.liters));
     if (workingTour && isPrimaryLoadingSlot(workingTour, loading.id)) {
       setLoadingCarryOver(String(workingTour.carryOverLiters));
@@ -494,8 +630,7 @@ export default function App() {
   };
 
   const handleCancelLoadingEdit = () => {
-    resetLoadingForm();
-    setShowLoadingForm(false);
+    closeLoadingForm();
   };
 
   const handleRemoveLoading = (loading: LoadingInfo) => {
@@ -520,6 +655,58 @@ export default function App() {
     ]);
   };
 
+  const closeLoadingForm = () => {
+    resetLoadingForm();
+    setShowLoadingForm(false);
+  };
+
+  const handleCaptureLoadingGps = async () => {
+    setLoadingGpsBusy(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Lokalizacja', 'Zezwól na dostęp do lokalizacji, aby zapisać GPS załadunku.');
+        return;
+      }
+
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const { latitude, longitude } = position.coords;
+      setLoadingLatitude(latitude);
+      setLoadingLongitude(longitude);
+
+      try {
+        const places = await Location.reverseGeocodeAsync({ latitude, longitude });
+        const place = places[0];
+        if (place) {
+          const parts = [
+            [place.street, place.streetNumber].filter(Boolean).join(' '),
+            [place.postalCode, place.city || place.subregion].filter(Boolean).join(' '),
+            place.country,
+          ].filter((part) => part && part.trim().length > 0);
+          if (parts.length > 0) {
+            setLoadingAddress(parts.join(', '));
+          }
+          if (!loadingLocation.trim() && (place.city || place.subregion || place.name)) {
+            setLoadingLocation(place.city || place.subregion || place.name || '');
+          }
+        }
+      } catch {
+        // współrzędne i tak są zapisane
+      }
+    } catch {
+      Alert.alert('GPS', 'Nie udało się pobrać lokalizacji. Spróbuj ponownie.');
+    } finally {
+      setLoadingGpsBusy(false);
+    }
+  };
+
+  const handleClearLoadingGps = () => {
+    setLoadingLatitude(null);
+    setLoadingLongitude(null);
+  };
+
   const handleSaveLoading = async () => {
     if (!workingTour) return;
 
@@ -533,29 +720,42 @@ export default function App() {
       return;
     }
 
-    if (isPrimaryLoadingSlot(workingTour, editingLoadingId)) {
-      const carry = parseFloat(loadingCarryOver.replace(',', '.')) || 0;
-      await tours.setTourCarryOver(carry);
-    }
+    const address = loadingAddress.trim() || undefined;
+    const hasGps =
+      loadingLatitude != null &&
+      loadingLongitude != null &&
+      Number.isFinite(loadingLatitude) &&
+      Number.isFinite(loadingLongitude);
 
-    if (editingLoadingId) {
-      await tours.updateLoading(editingLoadingId, {
+    try {
+      await tours.setTourVehicle(tractorReg, trailerReg);
+
+      if (isPrimaryLoadingSlot(workingTour, editingLoadingId)) {
+        const carry = parseFloat(loadingCarryOver.replace(',', '.')) || 0;
+        await tours.setTourCarryOver(carry);
+      }
+
+      const payload = {
         loadingNumber: loadingNumber.trim(),
         dateTime: loadingDateTime.toISOString(),
         location: loadingLocation.trim(),
+        address,
+        latitude: hasGps ? loadingLatitude : undefined,
+        longitude: hasGps ? loadingLongitude : undefined,
         liters,
-      });
-    } else {
-      await tours.addLoading({
-        loadingNumber: loadingNumber.trim(),
-        dateTime: loadingDateTime.toISOString(),
-        location: loadingLocation.trim(),
-        liters,
-      });
-    }
+      };
 
-    resetLoadingForm();
-    setShowLoadingForm(false);
+      if (editingLoadingId) {
+        await tours.updateLoading(editingLoadingId, payload);
+      } else {
+        await tours.addLoading(payload);
+      }
+
+      closeLoadingForm();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Nie udało się zapisać załadunku.';
+      Alert.alert('Błąd', message);
+    }
   };
 
   const showScanModal = (address: string, plannedLiters: number, focusPlanned = false) => {
@@ -608,39 +808,70 @@ export default function App() {
   const processPhoto = async (uri: string) => {
     setOcrProcessing(true);
     try {
-      const extracted = await extractOrderFromPhoto(uri);
+      const { order: extracted, error } = await extractOrderFromPhoto(uri);
       setOcrProcessing(false);
-      if (extracted && extracted.address.trim().length >= 5) {
-        if (isExtractedOrderComplete(extracted)) {
-          Alert.alert(
-            'Odczytano ze zdjęcia',
-            `${extracted.address}\nPlan: ${extracted.plannedLiters.toLocaleString('pl-PL')} L`,
-            [
-              {
-                text: 'Dodaj i skanuj kolejny',
-                onPress: () =>
-                  void saveScannedOrder(extracted.address, extracted.plannedLiters, true),
-              },
-              {
-                text: 'Dodaj',
-                onPress: () =>
-                  void saveScannedOrder(extracted.address, extracted.plannedLiters, false),
-              },
-              {
-                text: 'Edytuj',
-                onPress: () => showScanModal(extracted.address, extracted.plannedLiters, false),
-              },
-            ],
-          );
-          return;
-        }
-        showScanModal(extracted.address, extracted.plannedLiters, extracted.plannedLiters <= 0);
+
+      if (extracted && isExtractedOrderComplete(extracted)) {
+        Alert.alert(
+          'Odczytano ze zdjęcia',
+          `${extracted.address}\nPlan: ${extracted.plannedLiters.toLocaleString('pl-PL')} L`,
+          [
+            {
+              text: 'Dodaj i skanuj kolejny',
+              onPress: () =>
+                void saveScannedOrder(extracted.address, extracted.plannedLiters, true),
+            },
+            {
+              text: 'Dodaj',
+              onPress: () =>
+                void saveScannedOrder(extracted.address, extracted.plannedLiters, false),
+            },
+            {
+              text: 'Edytuj',
+              onPress: () => showScanModal(extracted.address, extracted.plannedLiters, false),
+            },
+          ],
+        );
         return;
       }
-      showScanModal(extracted?.address ?? '', extracted?.plannedLiters ?? 0, true);
+
+      if (extracted && extracted.address.trim().length >= 5) {
+        showScanModal(extracted.address, extracted.plannedLiters, extracted.plannedLiters <= 0);
+        if (extracted.plannedLiters <= 0) {
+          Alert.alert(
+            'Częściowy odczyt',
+            'Adres OK, ale nie udało się odczytać litrów z kolumny Verpackung. Uzupełnij ręcznie.',
+          );
+        }
+        return;
+      }
+
+      if (extracted && extracted.plannedLiters > 0) {
+        showScanModal(extracted.address, extracted.plannedLiters, !extracted.address.trim());
+        Alert.alert(
+          'Częściowy odczyt',
+          `Litry: ${extracted.plannedLiters.toLocaleString('pl-PL')} L. Uzupełnij adres rozładunku (sekcja Entladung).`,
+        );
+        return;
+      }
+
+      showScanModal('', 0, true);
+      Alert.alert(
+        'Nie odczytano zlecenia',
+        [
+          error || 'OCR nie rozpoznał adresu ani litrów.',
+          '',
+          'Wskazówki:',
+          '• Zrób ostre zdjęcie całego ekranu Stopp-Info',
+          '• Muszą być widoczne: Entladung + Verpackung (… l)',
+          '• Unikaj odbić światła na ekranie',
+          '',
+          'Możesz też wpisać dane ręcznie w formularzu.',
+        ].join('\n'),
+      );
     } catch {
       setOcrProcessing(false);
-      Alert.alert('Błąd OCR', 'Nie udało się odczytać zdjęcia.');
+      Alert.alert('Błąd OCR', 'Nie udało się odczytać zdjęcia. Sprawdź internet i spróbuj ponownie.');
     }
   };
 
@@ -650,13 +881,48 @@ export default function App() {
       Alert.alert('Limit', `Maksymalnie ${tours.maxUnloadings} rozładunków.`);
       return false;
     }
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Brak uprawnień', 'Zezwól na dostęp do aparatu.');
-      return false;
+
+    const pickSource = (): Promise<'camera' | 'gallery' | null> =>
+      new Promise((resolve) => {
+        Alert.alert('Zeskanuj zlecenie', 'Zrób zdjęcie ekranu Stopp-Info (Entladung + Verpackung).', [
+          {
+            text: 'Aparat',
+            onPress: () => resolve('camera'),
+          },
+          {
+            text: 'Galeria',
+            onPress: () => resolve('gallery'),
+          },
+          { text: 'Anuluj', style: 'cancel', onPress: () => resolve(null) },
+        ]);
+      });
+
+    const source = await pickSource();
+    if (!source) return false;
+
+    if (source === 'camera') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Brak uprawnień', 'Zezwól na dostęp do aparatu.');
+        return false;
+      }
+    } else {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Brak uprawnień', 'Zezwól na dostęp do galerii.');
+        return false;
+      }
     }
+
     setScanning(true);
-    const result = await ImagePicker.launchCameraAsync({ quality: 0.85, allowsEditing: false });
+    const result =
+      source === 'camera'
+        ? await ImagePicker.launchCameraAsync({ quality: 1, allowsEditing: false })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            quality: 1,
+            allowsEditing: false,
+          });
     setScanning(false);
     if (result.canceled || !result.assets[0]) return false;
     await processPhoto(result.assets[0].uri);
@@ -676,9 +942,15 @@ export default function App() {
     setScanPlannedError(false);
 
     if (editingUnloadingId) {
+      const prev = tours.sortedUnloadings.find((o) => o.id === editingUnloadingId);
+      const nextAddress = scanAddress.trim();
+      const addressChanged = prev ? prev.address.trim() !== nextAddress : true;
       await tours.updateUnloading(editingUnloadingId, {
-        address: scanAddress.trim(),
+        address: nextAddress,
         plannedLiters: planned,
+        ...(addressChanged
+          ? { latitude: undefined, longitude: undefined }
+          : {}),
       });
       closeScanModal();
       return;
@@ -746,7 +1018,8 @@ export default function App() {
   if (tours.isLoading) {
     return (
       <View style={styles.loadingScreen}>
-        <ActivityIndicator size="large" color="#007BFF" />
+        <ActivityIndicator size="large" color={colors.accent} />
+        <Text style={[styles.loadingLabel, { color: colors.text }]}>Ładowanie aplikacji…</Text>
       </View>
     );
   }
@@ -755,17 +1028,251 @@ export default function App() {
   const canConfirmScan = scanAddress.trim().length >= 3 && parsePlannedInput(scanPlanned) > 0;
   const detailTour = detailTourId ? tours.getTourById(detailTourId) : null;
 
-  const isNextScreen = screen === 'next';
   const showActiveWorkspace = screen === 'active' && !!activeTour;
-  const showNextWorkspace = isNextScreen && preparedTours.length > 0 && !!workingTour;
-  const showTourWorkspace = showActiveWorkspace || showNextWorkspace;
+
+  const renderTourEditor = (prepMode: boolean) => {
+    if (!workingTour) return null;
+
+    return (
+      <>
+        <View style={styles.section}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitleInline} numberOfLines={1}>
+              📦 Załadunki
+            </Text>
+            {!showLoadingForm && (
+              <TouchableOpacity style={styles.sectionHeaderBtnOutline} onPress={openAddLoadingForm}>
+                <Text style={styles.sectionHeaderBtnOutlineText}>+ Dodaj załadunek</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {showLoadingForm && (
+            <View style={styles.sectionBody}>
+              <View style={styles.row}>
+                <View style={styles.halfField}>
+                  <Text style={styles.label}>Ciągnik:</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={tractorReg}
+                    onChangeText={setTractorReg}
+                    placeholder={`${DEFAULT_VEHICLE_REG_PREFIX}…`}
+                    autoCapitalize="characters"
+                  />
+                </View>
+                <View style={styles.halfField}>
+                  <Text style={styles.label}>Naczepa:</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={trailerReg}
+                    onChangeText={setTrailerReg}
+                    placeholder={`${DEFAULT_VEHICLE_REG_PREFIX}…`}
+                    autoCapitalize="characters"
+                  />
+                </View>
+              </View>
+              <Text style={styles.formTitle}>
+                {editingLoadingId ? 'Edytuj załadunek' : 'Nowy załadunek'}
+              </Text>
+              <View style={styles.row}>
+                <View style={styles.halfField}>
+                  <Text style={styles.label}>Data:</Text>
+                  <TouchableOpacity style={styles.dateButton} onPress={() => setShowDatePicker(true)}>
+                    <Text style={styles.dateButtonText}>{formatDatePL(loadingDateTime)}</Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.halfField}>
+                  <Text style={styles.label}>Godzina:</Text>
+                  <TouchableOpacity style={styles.dateButton} onPress={() => setShowTimePicker(true)}>
+                    <Text style={styles.dateButtonText}>{formatTimePL(loadingDateTime)}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+              {showDatePicker && (
+                <DateTimePicker value={loadingDateTime} mode="date" display="default" onChange={handleDateChange} />
+              )}
+              {showTimePicker && (
+                <DateTimePicker value={loadingDateTime} mode="time" is24Hour display="default" onChange={handleTimeChange} />
+              )}
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Nr załadunku:</Text>
+                <TextInput
+                  style={[styles.input, styles.highlightInput]}
+                  value={loadingNumber}
+                  onChangeText={setLoadingNumber}
+                  placeholder="np. 88695475"
+                />
+              </View>
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Miejsce załadunku:</Text>
+                <TextInput style={styles.input} value={loadingLocation} onChangeText={setLoadingLocation} placeholder="np. Neuss" />
+              </View>
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Adres (do mapy):</Text>
+                <TextInput
+                  style={[styles.input, { minHeight: 64, textAlignVertical: 'top' }]}
+                  value={loadingAddress}
+                  onChangeText={setLoadingAddress}
+                  placeholder="ulica, kod, miasto"
+                  multiline
+                />
+              </View>
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Lokalizacja GPS:</Text>
+                {loadingLatitude != null && loadingLongitude != null ? (
+                  <Text style={[styles.label, { marginBottom: 8, color: colors.textMuted }]}>
+                    {loadingLatitude.toFixed(5)}, {loadingLongitude.toFixed(5)}
+                  </Text>
+                ) : (
+                  <Text style={[styles.label, { marginBottom: 8, color: colors.textMuted }]}>
+                    Brak współrzędnych — wpisz adres lub pobierz GPS
+                  </Text>
+                )}
+                <View style={styles.row}>
+                  <TouchableOpacity
+                    style={[styles.sectionHeaderBtnOutline, { flex: 1 }, loadingGpsBusy && styles.disabled]}
+                    onPress={() => void handleCaptureLoadingGps()}
+                    disabled={loadingGpsBusy}>
+                    {loadingGpsBusy ? (
+                      <ActivityIndicator size="small" color={colors.accent} />
+                    ) : (
+                      <Text style={styles.sectionHeaderBtnOutlineText}>📍 Pobierz GPS</Text>
+                    )}
+                  </TouchableOpacity>
+                  {loadingLatitude != null && loadingLongitude != null ? (
+                    <TouchableOpacity
+                      style={[styles.sectionHeaderBtnOutline, { marginLeft: 8 }]}
+                      onPress={handleClearLoadingGps}>
+                      <Text style={styles.sectionHeaderBtnOutlineText}>Wyczyść</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+              {isPrimaryLoadingSlot(workingTour, editingLoadingId) && (
+                <View style={styles.formGroup}>
+                  <Text style={styles.label}>Reszta z poprzedniej tury [L]:</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="numeric"
+                    value={loadingCarryOver}
+                    onChangeText={setLoadingCarryOver}
+                    placeholder="0"
+                  />
+                </View>
+              )}
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Załadowano [L]:</Text>
+                <TextInput style={[styles.input, styles.highlightInput]} keyboardType="numeric" value={loadingLiters} onChangeText={setLoadingLiters} placeholder="np. 25000" />
+              </View>
+              <TouchableOpacity style={styles.saveButton} onPress={() => void handleSaveLoading()}>
+                <Text style={styles.buttonText}>
+                  {editingLoadingId ? '💾 Zapisz zmiany' : '💾 Zapisz załadunek'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalCancelBtn} onPress={handleCancelLoadingEdit}>
+                <Text style={styles.modalCancelText}>
+                  {editingLoadingId ? 'Anuluj edycję' : 'Anuluj dodawanie załadunku'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {workingTour.loadings.map((l, i) => (
+            <LoadingCard
+              key={l.id}
+              index={i}
+              loading={l}
+              tourId={workingTour.id}
+              onEdit={() => handleEditLoading(l)}
+              onRemove={() => handleRemoveLoading(l)}
+              onSaveDocumentation={async (updates) => {
+                await tours.updateLoading(l.id, updates);
+              }}
+            />
+          ))}
+        </View>
+
+        <View style={styles.section}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitleInline} numberOfLines={2}>
+              🚚 Rozładunki{prepMode ? ' · przygotowane' : ''}
+            </Text>
+            <TouchableOpacity
+              style={[
+                styles.sectionHeaderBtnPrimary,
+                (busy || !tours.canAddMoreUnloadings) && styles.disabled,
+              ]}
+              onPress={() => void openCamera()}
+              disabled={busy || !tours.canAddMoreUnloadings}>
+              {busy ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.sectionHeaderBtnPrimaryText}>Zeskanuj zlecenie</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {tours.sortedUnloadings.map((order, index) => (
+            <UnloadingCard
+              key={order.id}
+              index={index}
+              total={tours.sortedUnloadings.length}
+              order={order}
+              tourId={workingTour.id}
+              prepMode={prepMode}
+              onArrived={() => tours.markArrived(order.id)}
+              onSaveLiters={(liters) => tours.saveUnloadingLiters(order.id, liters)}
+              onSaveDocumentation={(updates) => tours.updateUnloading(order.id, updates)}
+              onCoordsResolved={(latitude, longitude) =>
+                tours.updateUnloading(order.id, { latitude, longitude })
+              }
+              onEdit={() => openEditUnloadingModal(order)}
+              onMoveUp={() => tours.moveUnloading(order.id, 'up')}
+              onMoveDown={() => tours.moveUnloading(order.id, 'down')}
+              onRemove={() => tours.removeUnloading(order.id)}
+            />
+          ))}
+
+          {(tours.sortedUnloadings.length > 0 ||
+            workingTour.loadings.some((l) => hasLoadingMapData(l))) && (
+            <TourRouteMap
+              unloadings={tours.sortedUnloadings}
+              loadings={workingTour.loadings}
+              onUnloadingCoordsResolved={(id, latitude, longitude) =>
+                tours.updateUnloading(id, { latitude, longitude })
+              }
+            />
+          )}
+        </View>
+      </>
+    );
+  };
+
+  const renderPreparedTourStats = (tour: Tour) => (
+    <PreparedTourStats
+      tour={tour}
+      showTankEdit={workingTour?.id === tour.id}
+      TankEditButton={
+        workingTour?.id === tour.id ? (
+          <TankEditIconButton onPress={openTankEditModal} variant="onLight" inline />
+        ) : null
+      }
+    />
+  );
 
   return (
     <View style={styles.screen}>
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <View style={styles.topNav}>
         <TouchableOpacity
           style={[styles.navBtn, screen === 'active' && styles.navBtnActive]}
           onPress={goActiveScreen}>
+          <Ionicons
+            name="car-outline"
+            size={18}
+            color={screen === 'active' ? colors.navTextActive : colors.navText}
+            style={styles.navIcon}
+          />
           <Text style={[styles.navBtnText, screen === 'active' && styles.navBtnTextActive]}>
             Aktywna tura
           </Text>
@@ -773,26 +1280,64 @@ export default function App() {
         <TouchableOpacity
           style={[styles.navBtn, screen === 'next' && styles.navBtnActive]}
           onPress={goNextScreen}>
+          <Ionicons
+            name="cube-outline"
+            size={18}
+            color={screen === 'next' ? colors.navTextActive : colors.navText}
+            style={styles.navIcon}
+          />
           <Text style={[styles.navBtnText, screen === 'next' && styles.navBtnTextActive]}>
-            Kolejna tura{preparedTours.length > 0 ? ` (${preparedTours.length})` : ''}
+            Kolejna tura
+            {preparedTours.length > 0 ? ` (${preparedTours.length})` : ''}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.navBtn, (screen === 'archive' || screen === 'archive-detail') && styles.navBtnActive]}
+          style={[styles.navBtn, screen === 'work-time' && styles.navBtnActive]}
           onPress={() => {
-            setScreen('archive');
+            navigateScreen('work-time');
             setDetailTourId(null);
           }}>
-          <Text
-            style={[
-              styles.navBtnText,
-              (screen === 'archive' || screen === 'archive-detail') && styles.navBtnTextActive,
-            ]}>
-            Archiwum ({tours.archivedTours.length})
+          <Ionicons
+            name="timer-outline"
+            size={18}
+            color={screen === 'work-time' ? colors.navTextActive : colors.navText}
+            style={styles.navIcon}
+          />
+          <Text style={[styles.navBtnText, screen === 'work-time' && styles.navBtnTextActive]}>
+            Czas pracy
           </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.navBtn, screen === 'menu' && styles.navBtnActive]}
+          onPress={() => navigateScreen('menu')}>
+          <Ionicons
+            name="menu-outline"
+            size={18}
+            color={screen === 'menu' ? colors.navTextActive : colors.navText}
+            style={styles.navIcon}
+          />
+          <Text style={[styles.navBtnText, screen === 'menu' && styles.navBtnTextActive]}>Menu</Text>
         </TouchableOpacity>
       </View>
 
+      {screen === 'menu' ? (
+        <AppMenu
+          archiveCount={tours.archivedTours.length}
+          onOpenArchive={() => {
+            navigateScreen('archive');
+            setDetailTourId(null);
+          }}
+          onOpenFuelings={() => {
+            navigateScreen('fueling');
+            setDetailTourId(null);
+          }}
+        />
+      ) : screen === 'work-time' ? (
+        <WorkDaysScreen />
+      ) : screen === 'fueling' ? (
+        <FuelingsScreen />
+      ) : (
+        <View style={styles.flex}>
       {showActiveWorkspace && activeTour && (
         <StatusHeader
           tour={activeTour}
@@ -800,33 +1345,31 @@ export default function App() {
           plannedUnloadings={tours.totalPlannedUnloadings}
           totalUnloaded={tours.totalUnloaded}
           remainingLiters={tours.remainingLiters}
+          remainingPlannedUnloadings={tours.remainingPlannedUnloadings}
+          tankPlanDifference={tours.tankPlanDifference}
           onEditTankLiters={openTankEditModal}
           tankCorrected={tankCorrected}
         />
-      )}
-
-      {showNextWorkspace && workingTour && (
-        <>
-          <PreparedTourPicker
-            preparedTours={preparedTours}
-            selectedId={workingTour.id}
-            onSelect={handleSelectPreparedTour}
-          />
-          <PreparedTourBanner
-            tour={workingTour}
-            tankLiters={tours.totalAvailable}
-            plannedUnloadings={tours.totalPlannedUnloadings}
-            onCancel={handleRemovePreparedTour}
-            onEditTankLiters={openTankEditModal}
-            tankCorrected={tankCorrected}
-          />
-        </>
       )}
 
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+          {screen === 'active' && !activeTour && preparedTours.length > 0 && (
+            <View style={styles.emptyTour}>
+              <Text style={styles.emptyTourTitle}>Brak aktywnej tury</Text>
+              <Text style={styles.emptyTourText}>
+                Masz {preparedTours.length}{' '}
+                {preparedTours.length === 1 ? 'turę przygotowaną' : 'tury przygotowane'}. Aktywuj wybraną
+                w zakładce „Kolejna tura”.
+              </Text>
+              <TouchableOpacity style={styles.primaryBtn} onPress={goNextScreen}>
+                <Text style={styles.primaryBtnText}>Przejdź do Kolejna tura</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {screen === 'active' && !activeTour && preparedTours.length === 0 && (
             <View style={styles.emptyTour}>
               <Text style={styles.emptyTourTitle}>Brak aktywnej tury</Text>
@@ -845,211 +1388,73 @@ export default function App() {
             </View>
           )}
 
-          {screen === 'next' && preparedTours.length === 0 && (
-            <View style={styles.emptyTour}>
-              <Text style={styles.emptyTourTitle}>Brak tury przygotowanej</Text>
-              <Text style={styles.emptyTourText}>
-                Przygotuj kolejną turę z wyprzedzeniem — zeskanuj zlecenia, zanim skończysz bieżącą
-                trasę.
-              </Text>
+          {screen === 'next' && (
+            <View style={styles.nextTourScreen}>
               {activeTour ? (
-                <TouchableOpacity style={styles.primaryBtn} onPress={handlePrepareTour}>
-                  <Text style={styles.primaryBtnText}>➕ Dodaj kolejną turę</Text>
+                <TouchableOpacity style={styles.nextAddTourBtn} onPress={handlePrepareTour}>
+                  <Text style={styles.nextAddTourBtnText}>➕ Dodaj kolejną turę</Text>
                 </TouchableOpacity>
               ) : (
-                <Text style={styles.carryHint}>
+                <Text style={styles.nextTourHint}>
                   Najpierw rozpocznij aktywną turę w zakładce „Aktywna tura”.
                 </Text>
+              )}
+
+              {preparedTours.length > 0 ? (
+                <>
+                  <Text style={styles.nextSectionTitle}>Przygotowane tury</Text>
+                  {preparedTours.map((tour) => {
+                    const expanded = expandedPreparedTourId === tour.id;
+                    const isEditingThisTour = workingTour?.id === tour.id;
+
+                    return (
+                      <PreparedTourCard
+                        key={tour.id}
+                        tour={tour}
+                        expanded={expanded}
+                        canActivate={!activeTour}
+                        onToggle={() => togglePreparedTour(tour.id)}
+                        onRemove={() => handleRemovePreparedTour(tour.id)}
+                        onActivate={() => handleActivatePreparedTour(tour.id)}>
+                        {expanded && isEditingThisTour && workingTour ? (
+                          <>
+                            {renderPreparedTourStats(tour)}
+                            {renderTourEditor(true)}
+                          </>
+                        ) : null}
+                      </PreparedTourCard>
+                    );
+                  })}
+                </>
+              ) : (
+                <View style={styles.nextEmptyBlock}>
+                  <Text style={styles.nextEmptyTitle}>Brak tury przygotowanej</Text>
+                  <Text style={styles.nextEmptyText}>
+                    Przygotuj kolejną turę z wyprzedzeniem — zeskanuj zlecenia, zanim skończysz bieżącą
+                    trasę.
+                  </Text>
+                </View>
               )}
             </View>
           )}
 
-          {showTourWorkspace && workingTour && (
+          {showActiveWorkspace && workingTour && (
             <>
-              <View style={styles.section}>
-                <TouchableOpacity
-                  style={styles.sectionHeader}
-                  onPress={toggleLoadingSection}>
-                  <Text style={styles.sectionTitle}>📦 Załadunki</Text>
-                  <Text style={styles.sectionToggle}>{showLoadingForm ? '▲' : '▼'}</Text>
-                </TouchableOpacity>
-
-                {showLoadingForm && (
-                  <View style={styles.sectionBody}>
-                    <View style={styles.row}>
-                      <View style={styles.halfField}>
-                        <Text style={styles.label}>Ciągnik:</Text>
-                        <TextInput
-                          style={styles.input}
-                          value={tractorReg}
-                          onChangeText={setTractorReg}
-                          onEndEditing={() => void saveVehicleRegs(tractorReg, trailerReg)}
-                          placeholder={`${DEFAULT_VEHICLE_REG_PREFIX}…`}
-                          autoCapitalize="characters"
-                        />
-                      </View>
-                      <View style={styles.halfField}>
-                        <Text style={styles.label}>Naczepa:</Text>
-                        <TextInput
-                          style={styles.input}
-                          value={trailerReg}
-                          onChangeText={setTrailerReg}
-                          onEndEditing={() => void saveVehicleRegs(tractorReg, trailerReg)}
-                          placeholder={`${DEFAULT_VEHICLE_REG_PREFIX}…`}
-                          autoCapitalize="characters"
-                        />
-                      </View>
-                    </View>
-                    <Text style={styles.formTitle}>
-                      {editingLoadingId ? 'Edytuj załadunek' : 'Nowy załadunek'}
-                    </Text>
-                    <View style={styles.row}>
-                      <View style={styles.halfField}>
-                        <Text style={styles.label}>Data:</Text>
-                        <TouchableOpacity style={styles.dateButton} onPress={() => setShowDatePicker(true)}>
-                          <Text style={styles.dateButtonText}>{formatDatePL(loadingDateTime)}</Text>
-                        </TouchableOpacity>
-                      </View>
-                      <View style={styles.halfField}>
-                        <Text style={styles.label}>Godzina:</Text>
-                        <TouchableOpacity style={styles.dateButton} onPress={() => setShowTimePicker(true)}>
-                          <Text style={styles.dateButtonText}>{formatTimePL(loadingDateTime)}</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                    {showDatePicker && (
-                      <DateTimePicker value={loadingDateTime} mode="date" display="default" onChange={handleDateChange} />
-                    )}
-                    {showTimePicker && (
-                      <DateTimePicker value={loadingDateTime} mode="time" is24Hour display="default" onChange={handleTimeChange} />
-                    )}
-                    <View style={styles.formGroup}>
-                      <Text style={styles.label}>Nr załadunku:</Text>
-                      <TextInput
-                        style={[styles.input, styles.highlightInput]}
-                        value={loadingNumber}
-                        onChangeText={setLoadingNumber}
-                        placeholder="np. 88695475"
-                      />
-                    </View>
-                    <View style={styles.formGroup}>
-                      <Text style={styles.label}>Miejsce załadunku:</Text>
-                      <TextInput style={styles.input} value={loadingLocation} onChangeText={setLoadingLocation} placeholder="np. Neuss" />
-                    </View>
-                    {isPrimaryLoadingSlot(workingTour, editingLoadingId) && (
-                      <View style={styles.formGroup}>
-                        <Text style={styles.label}>Reszta z poprzedniej tury [L]:</Text>
-                        <TextInput
-                          style={styles.input}
-                          keyboardType="numeric"
-                          value={loadingCarryOver}
-                          onChangeText={setLoadingCarryOver}
-                          placeholder="0"
-                        />
-                      </View>
-                    )}
-                    <View style={styles.formGroup}>
-                      <Text style={styles.label}>Załadowano [L]:</Text>
-                      <TextInput style={[styles.input, styles.highlightInput]} keyboardType="numeric" value={loadingLiters} onChangeText={setLoadingLiters} placeholder="np. 25000" />
-                    </View>
-                    <TouchableOpacity style={styles.saveButton} onPress={() => void handleSaveLoading()}>
-                      <Text style={styles.buttonText}>
-                        {editingLoadingId ? '💾 Zapisz zmiany' : '💾 Zapisz załadunek'}
-                      </Text>
-                    </TouchableOpacity>
-                    {editingLoadingId && (
-                      <TouchableOpacity style={styles.modalCancelBtn} onPress={handleCancelLoadingEdit}>
-                        <Text style={styles.modalCancelText}>Anuluj edycję</Text>
-                      </TouchableOpacity>
-                    )}
-                    {canCancelActiveTour && !editingLoadingId && (
-                      <TouchableOpacity style={styles.cancelTourLinkBtn} onPress={handleCancelActiveTour}>
-                        <Text style={styles.cancelTourLinkText}>✕ Anuluj dodawanie tury</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                )}
-
-                {workingTour.loadings.map((l, i) => (
-                  <LoadingCard
-                    key={l.id}
-                    index={i}
-                    loading={l}
-                    tourId={workingTour.id}
-                    onEdit={() => handleEditLoading(l)}
-                    onRemove={() => handleRemoveLoading(l)}
-                    onSaveDocumentation={async (updates) => {
-                      await tours.updateLoading(l.id, updates);
-                    }}
-                  />
-                ))}
-
-              </View>
-
-              <View style={styles.section}>
-                <Text style={styles.sectionTitlePad}>
-                  Rozładunki ({tours.sortedUnloadings.length}/{tours.maxUnloadings})
-                  {isNextScreen ? ' · przygotowane' : ''}
-                </Text>
-                <TouchableOpacity
-                  style={[styles.scanButton, (busy || !tours.canAddMoreUnloadings) && styles.disabled]}
-                  onPress={() => void openCamera()}
-                  disabled={busy || !tours.canAddMoreUnloadings}>
-                  {busy ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.scanButtonText}>
-                      {busy ? '' : 'Zeskanuj zlecenie'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-
-                {tours.sortedUnloadings.map((order, index) => (
-                  <UnloadingCard
-                    key={order.id}
-                    index={index}
-                    total={tours.sortedUnloadings.length}
-                    order={order}
-                    tourId={workingTour.id}
-                    prepMode={isNextScreen}
-                    onArrived={() => tours.markArrived(order.id)}
-                    onSaveLiters={(liters) => tours.saveUnloadingLiters(order.id, liters)}
-                    onSaveDocumentation={(updates) => tours.updateUnloading(order.id, updates)}
-                    onEdit={() => openEditUnloadingModal(order)}
-                    onMoveUp={() => tours.moveUnloading(order.id, 'up')}
-                    onMoveDown={() => tours.moveUnloading(order.id, 'down')}
-                    onRemove={() => tours.removeUnloading(order.id)}
-                  />
-                ))}
-              </View>
-
-              {isNextScreen ? (
-                <TouchableOpacity style={styles.deletePreparedBtn} onPress={handleRemovePreparedTour}>
+              {renderTourEditor(false)}
+              {canCancelActiveTour && (
+                <TouchableOpacity style={styles.deletePreparedBtn} onPress={handleCancelActiveTour}>
                   <Text style={styles.deletePreparedBtnText}>✕ Anuluj dodawanie tury</Text>
                 </TouchableOpacity>
-              ) : (
-                showActiveWorkspace && (
-                  <>
-                    {canCancelActiveTour && (
-                      <TouchableOpacity style={styles.deletePreparedBtn} onPress={handleCancelActiveTour}>
-                        <Text style={styles.deletePreparedBtnText}>✕ Anuluj dodawanie tury</Text>
-                      </TouchableOpacity>
-                    )}
-                    <TouchableOpacity style={styles.completeTourBtn} onPress={handleCompleteTour}>
-                      <Text style={styles.completeTourBtnText}>✓ Zakończ turę i zapisz w archiwum</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.prepareTourBtn} onPress={handlePrepareTour}>
-                      <Text style={styles.prepareTourBtnText}>➕ Dodaj kolejną turę</Text>
-                    </TouchableOpacity>
-                  </>
-                )
               )}
+              <TouchableOpacity style={styles.completeTourBtn} onPress={handleCompleteTour}>
+                <Text style={styles.completeTourBtnText}>✓ Zakończ turę i zapisz w archiwum</Text>
+              </TouchableOpacity>
             </>
           )}
 
           {screen === 'archive' && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitlePad}>📁 Archiwum tur</Text>
+              <Text style={styles.sectionTitlePad}>📁 Archiwum Rozładunków</Text>
               {tours.archivedTours.length === 0 ? (
                 <Text style={styles.emptyText}>Brak zakończonych tur.</Text>
               ) : (
@@ -1059,7 +1464,7 @@ export default function App() {
                       style={styles.archiveItemMain}
                       onPress={() => {
                         setDetailTourId(tour.id);
-                        setScreen('archive-detail');
+                        navigateScreen('archive-detail');
                       }}>
                       <Text style={styles.archiveItemTitle}>
                         Tura #{tour.tourNumber} · {formatDatePL(tour.startedAt)}
@@ -1094,8 +1499,10 @@ export default function App() {
             <View>
               <TouchableOpacity
                 onPress={() => {
-                  setScreen('archive');
-                  setDetailTourId(null);
+                  if (!goBackScreen()) {
+                    replaceScreen('archive');
+                    setDetailTourId(null);
+                  }
                 }}
                 style={styles.backLink}>
                 <Text style={styles.backLinkText}>← Wróć do archiwum</Text>
@@ -1137,6 +1544,39 @@ export default function App() {
                   ))
               )}
 
+              <Text style={styles.timelineTitle}>🚚 Rozładunki</Text>
+              {getSortedUnloadings(detailTour).length === 0 ? (
+                <Text style={styles.emptyText}>Brak rozładunków.</Text>
+              ) : (
+                getSortedUnloadings(detailTour).map((order, index) => (
+                  <UnloadingCard
+                    key={order.id}
+                    index={index}
+                    total={getSortedUnloadings(detailTour).length}
+                    order={order}
+                    tourId={detailTour.id}
+                    onArrived={async () => {}}
+                    onSaveLiters={async () => {}}
+                    onSaveDocumentation={async () => {}}
+                    onEdit={() => {}}
+                    onMoveUp={() => {}}
+                    onMoveDown={() => {}}
+                    onRemove={() => {}}
+                    readOnly
+                  />
+                ))
+              )}
+
+              <Text style={styles.timelineTitle}>Przebieg trasy</Text>
+              {(getSortedUnloadings(detailTour).length > 0 ||
+                detailTour.loadings.some((l) => hasLoadingMapData(l))) && (
+                <TourRouteMap
+                  unloadings={getSortedUnloadings(detailTour)}
+                  loadings={detailTour.loadings}
+                  variant="archive"
+                />
+              )}
+
               <TouchableOpacity
                 style={[styles.pdfBtn, exportingPdfTourId === detailTour.id && styles.disabled]}
                 onPress={() => void handleExportPdf(detailTour)}
@@ -1152,46 +1592,12 @@ export default function App() {
                 onPress={() => handleDeleteArchivedTour(detailTour)}>
                 <Text style={styles.deleteArchiveBtnText}>🗑 Usuń turę z archiwum</Text>
               </TouchableOpacity>
-
-              <Text style={styles.timelineTitle}>Przebieg trasy</Text>
-              {getSortedUnloadings(detailTour).map((o, i) => (
-                <View key={o.id} style={styles.timelineItem}>
-                  <Text style={styles.timelineIndex}>#{i + 1}</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.timelineAddr}>{o.address.split('\n')[0]}</Text>
-                    {o.arrivedAt && (
-                      <Text style={styles.timelineTime}>Przyjazd: {formatDateTimePL(o.arrivedAt)}</Text>
-                    )}
-                    {o.completedAt && (
-                      <Text style={styles.timelineTime}>
-                        ✓ {formatDateTimePL(o.completedAt)} · {o.actualLiters} L
-                      </Text>
-                    )}
-                  </View>
-                </View>
-              ))}
-
-              {getSortedUnloadings(detailTour).map((order, index) => (
-                <UnloadingCard
-                  key={order.id}
-                  index={index}
-                  total={getSortedUnloadings(detailTour).length}
-                  order={order}
-                  tourId={detailTour.id}
-                  onArrived={async () => {}}
-                  onSaveLiters={async () => {}}
-                  onSaveDocumentation={async () => {}}
-                  onEdit={() => {}}
-                  onMoveUp={() => {}}
-                  onMoveDown={() => {}}
-                  onRemove={() => {}}
-                  readOnly
-                />
-              ))}
             </View>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+        </View>
+      )}
 
       {/* Start tour modal */}
       <Modal visible={showStartModal} animationType="slide" transparent>
@@ -1315,7 +1721,7 @@ export default function App() {
       <Modal visible={exportingPdfTourId !== null} animationType="fade" transparent>
         <View style={styles.pdfModalOverlay}>
           <View style={styles.pdfModalCard}>
-            <ActivityIndicator size="large" color="#1565c0" />
+            <ActivityIndicator size="large" color={colors.accent} />
             <Text style={styles.pdfModalTitle}>Generuję PDF</Text>
             <Text style={styles.pdfModalStatus}>{pdfExportStatus ?? 'Proszę czekać…'}</Text>
           </View>
@@ -1325,257 +1731,13 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#f5f5f5' },
-  flex: { flex: 1 },
-  loadingScreen: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  topNav: { flexDirection: 'row', paddingTop: 48, backgroundColor: '#fff', borderBottomWidth: 1, borderColor: '#e0e0e0' },
-  preparedPicker: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#eef3f8',
-    borderBottomWidth: 1,
-    borderColor: '#d8e2ec',
-  },
-  preparedPickerChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#c5d5e5',
-  },
-  preparedPickerChipActive: { backgroundColor: '#5a4a00', borderColor: '#5a4a00' },
-  preparedPickerChipText: { fontSize: 11, fontWeight: '600', color: '#1a3a5c' },
-  preparedPickerChipTextActive: { color: '#fff' },
-  preparedBanner: {
-    backgroundColor: '#fff8e6',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0d78c',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  preparedBannerTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  preparedBannerTitleBlock: { flex: 1, paddingRight: 8 },
-  preparedBannerTitle: { color: '#5a4a00', fontSize: 13, fontWeight: '700' },
-  preparedBannerMeta: { color: '#8a7340', fontSize: 11, marginTop: 1 },
-  preparedCancelLink: { color: '#c62828', fontSize: 11, fontWeight: '600' },
-  preparedBannerStats: { flexDirection: 'row', gap: 6 },
-  preparedStat: {
-    flex: 1,
-    backgroundColor: '#fff',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#f0d78c',
-    paddingVertical: 5,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-  },
-  preparedStatLabel: { color: '#8a7340', fontSize: 9, fontWeight: '600' },
-  preparedStatValue: { color: '#5a4a00', fontSize: 12, fontWeight: '800', marginTop: 2 },
-  prepareTourBtn: {
-    marginHorizontal: 14,
-    marginTop: 2,
-    marginBottom: 16,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    backgroundColor: '#fff8e1',
-    borderWidth: 1,
-    borderColor: '#ffd966',
-    alignItems: 'center',
-  },
-  prepareTourBtnText: { color: '#7a5c00', fontSize: 11, fontWeight: '600' },
-  deletePreparedBtn: {
-    backgroundColor: '#fff0f0',
-    borderWidth: 1,
-    borderColor: '#f5c2c7',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginHorizontal: 14,
-    marginBottom: 6,
-  },
-  deletePreparedBtnText: { color: '#dc3545', fontSize: 11, fontWeight: '600' },
-  cancelTourLinkBtn: { marginTop: 6, alignItems: 'center', paddingVertical: 4 },
-  cancelTourLinkText: { color: '#dc3545', fontSize: 11, fontWeight: '600' },
-  navBtn: { flex: 1, paddingVertical: 10, alignItems: 'center' },
-  navBtnActive: { borderBottomWidth: 3, borderBottomColor: '#007BFF' },
-  navBtnText: { fontSize: 11, color: '#666', fontWeight: '600', textAlign: 'center' },
-  navBtnTextActive: { color: '#007BFF' },
-  statusBar: {
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    paddingBottom: 8,
-  },
-  statusTitle: { color: '#1a3a5c', fontSize: 14, fontWeight: '700' },
-  statusMeta: { color: '#64748b', fontSize: 11, marginTop: 1, marginBottom: 6 },
-  statusStatsRow: { flexDirection: 'row', gap: 4 },
-  statusStatItem: {
-    flex: 1,
-    backgroundColor: '#f0f4f8',
-    borderRadius: 6,
-    paddingVertical: 5,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-  },
-  statusStatItemHighlight: { backgroundColor: '#e8f5e9' },
-  statusStatLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  statusStatLabel: { color: '#64748b', fontSize: 9, fontWeight: '600', textAlign: 'center' },
-  statusStatValue: { color: '#1a3a5c', fontSize: 11, fontWeight: '800', marginTop: 2, textAlign: 'center' },
-  statusStatValuePlan: { color: '#1565c0' },
-  statusStatValueRemaining: { fontSize: 11 },
-  tankEditIconBtn: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    width: 18,
-    height: 18,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1,
-  },
-  tankEditIconBtnInline: { position: 'relative', top: 0, right: 0 },
-  tankEditIconBtnDark: { backgroundColor: 'rgba(255,255,255,0.15)' },
-  tankEditIconBtnLight: { backgroundColor: '#e8f0fe' },
-  tankEditIconGlyph: { fontSize: 10, lineHeight: 11, includeFontPadding: false },
-  tankEditIconGlyphDark: { color: '#b8d4f0' },
-  tankEditIconGlyphLight: { color: '#1565c0' },
-  container: { padding: 12, paddingBottom: 40 },
-  emptyTour: { backgroundColor: '#fff', borderRadius: 10, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: '#e0e0e0' },
-  emptyTourTitle: { fontSize: 20, fontWeight: '700', color: '#1a3a5c', marginBottom: 8 },
-  emptyTourText: { fontSize: 14, color: '#666', textAlign: 'center', lineHeight: 20 },
-  carryHint: { fontSize: 14, color: '#28a745', fontWeight: '600', marginTop: 12 },
-  primaryBtn: { backgroundColor: '#007BFF', padding: 14, borderRadius: 8, alignItems: 'center', marginTop: 16, width: '100%' },
-  primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  section: { backgroundColor: '#fff', borderRadius: 10, marginBottom: 16, borderWidth: 1, borderColor: '#e0e0e0', overflow: 'hidden', paddingBottom: 8 },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', padding: 14 },
-  sectionTitle: { fontSize: 17, fontWeight: '700', color: '#333' },
-  sectionTitlePad: { fontSize: 17, fontWeight: '700', color: '#333', padding: 14, paddingBottom: 4 },
-  sectionToggle: { fontSize: 14, color: '#666' },
-  sectionBody: { paddingHorizontal: 14, paddingBottom: 8 },
-  row: { flexDirection: 'row', gap: 10, marginBottom: 12 },
-  halfField: { flex: 1 },
-  formGroup: { marginBottom: 12 },
-  label: { fontSize: 13, color: '#555', marginBottom: 4, fontWeight: '600' },
-  input: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 10, fontSize: 15 },
-  textArea: { minHeight: 72, textAlignVertical: 'top' },
-  highlightInput: { borderColor: '#007BFF', borderWidth: 2 },
-  inputError: { borderColor: '#dc3545' },
-  fieldError: { color: '#dc3545', fontSize: 12, marginTop: 4 },
-  dateButton: { borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 10, alignItems: 'center' },
-  dateButtonText: { fontSize: 15, fontWeight: '600' },
-  saveButton: { backgroundColor: '#28a745', padding: 14, borderRadius: 8, alignItems: 'center' },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  scanButton: {
-    backgroundColor: '#007BFF',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginHorizontal: 14,
-    marginBottom: 6,
-  },
-  scanButtonText: { color: '#fff', fontSize: 11, fontWeight: '600' },
-  disabled: { opacity: 0.45 },
-  formTitle: { fontSize: 15, fontWeight: '700', color: '#1a3a5c', marginBottom: 10 },
-  completeTourBtn: {
-    backgroundColor: '#6c757d',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginHorizontal: 14,
-    marginBottom: 6,
-  },
-  completeTourBtnText: { color: '#fff', fontSize: 11, fontWeight: '600' },
-  archiveItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-  },
-  archiveItemMain: { flex: 1, marginRight: 8 },
-  archiveItemTitle: { fontSize: 16, fontWeight: '700', color: '#1a3a5c' },
-  archiveItemMeta: { fontSize: 13, color: '#666', marginTop: 4 },
-  archiveDeleteBtn: { padding: 6 },
-  archiveActionBtn: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  archivePdfBtnText: { fontSize: 18 },
-  archiveDeleteBtnText: { fontSize: 18 },
-  deleteArchiveBtn: {
-    marginHorizontal: 14,
-    marginBottom: 16,
-    padding: 14,
-    borderRadius: 8,
-    backgroundColor: '#fff0f0',
-    borderWidth: 1,
-    borderColor: '#f5c2c7',
-    alignItems: 'center',
-  },
-  deleteArchiveBtnText: { color: '#dc3545', fontSize: 15, fontWeight: '700' },
-  emptyText: { padding: 14, color: '#888', fontStyle: 'italic' },
-  backLink: { marginBottom: 12 },
-  backLinkText: { color: '#007BFF', fontSize: 15, fontWeight: '600' },
-  detailTitle: { fontSize: 20, fontWeight: '700', color: '#1a3a5c' },
-  detailMeta: { fontSize: 14, color: '#666', marginTop: 4, marginBottom: 4 },
-  pdfBtn: {
-    backgroundColor: '#007BFF',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginHorizontal: 14,
-    marginVertical: 10,
-  },
-  pdfBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
-  pdfModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  pdfModalCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 24,
-    minWidth: 260,
-    alignItems: 'center',
-    gap: 10,
-  },
-  pdfModalTitle: { fontSize: 17, fontWeight: '700', color: '#1a3a5c', marginTop: 8 },
-  pdfModalStatus: { fontSize: 13, color: '#666', textAlign: 'center', lineHeight: 18 },
-  timelineTitle: { fontSize: 16, fontWeight: '700', color: '#333', marginTop: 8, marginBottom: 8 },
-  timelineItem: { flexDirection: 'row', backgroundColor: '#fff', borderRadius: 8, padding: 10, marginBottom: 6, borderWidth: 1, borderColor: '#e0e0e0' },
-  timelineIndex: { fontWeight: '700', color: '#1a3a5c', marginRight: 10, fontSize: 14 },
-  timelineAddr: { fontSize: 14, fontWeight: '600', color: '#333' },
-  timelineTime: { fontSize: 12, color: '#555', marginTop: 2 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: { backgroundColor: '#fff', borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 20, paddingBottom: 32 },
-  modalTitle: { fontSize: 18, fontWeight: '700', marginBottom: 4 },
-  modalHint: { fontSize: 13, color: '#666', marginBottom: 12 },
-  modalSecondaryBtn: { padding: 14, alignItems: 'center' },
-  modalSecondaryBtnText: { color: '#007BFF', fontSize: 15, fontWeight: '600' },
-  modalCancelBtn: { padding: 10, alignItems: 'center' },
-  modalCancelText: { color: '#888', fontSize: 14 },
-});
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <AppThemeProvider>
+        <AppContent />
+      </AppThemeProvider>
+    </AppErrorBoundary>
+  );
+}
+
