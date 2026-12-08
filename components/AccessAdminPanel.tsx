@@ -14,6 +14,8 @@ import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAuthStyles } from '../styles/auth-styles';
 import { AccessUser } from '../types/access-user';
 import {
+  formatLastSeenPl,
+  isRecentlyActive,
   removeAccessUser,
   setAccessUserStatus,
   subscribeAccessUsers,
@@ -247,11 +249,25 @@ export function AccessAdminPanel() {
     );
   };
 
-  const renderUserRow = (user: AccessUser, mode: 'pending' | 'list') => (
+  const renderUserRow = (user: AccessUser, mode: 'pending' | 'list') => {
+    const recently = isRecentlyActive(user);
+    return (
     <View key={user.id} style={styles.userRow}>
       <View style={styles.userBody}>
-        <Text style={styles.userName}>{user.displayName || 'Bez nazwy'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View
+            accessibilityLabel={recently ? 'Używa aplikacji' : 'Nie używa ostatnio'}
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: 5,
+              backgroundColor: recently ? colors.success : colors.danger,
+            }}
+          />
+          <Text style={[styles.userName, { flexShrink: 1 }]}>{user.displayName || 'Bez nazwy'}</Text>
+        </View>
         <Text style={styles.userEmail}>{user.email}</Text>
+        <Text style={[styles.userEmail, { marginTop: 4 }]}>{formatLastSeenPl(user)}</Text>
         <View
           style={[
             styles.chip,
@@ -303,7 +319,8 @@ export function AccessAdminPanel() {
         )}
       </View>
     </View>
-  );
+    );
+  };
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
@@ -407,6 +424,10 @@ export function AccessAdminPanel() {
       )}
 
       <Text style={styles.sectionLabel}>Użytkownicy ({approved.length})</Text>
+      <Text style={styles.infoText}>
+        Zielona kropka = używał w ostatnich 7 dniach · czerwona = dawno lub wcale. Pod imieniem jest
+        data ostatniego uruchomienia.
+      </Text>
       {!loading && approved.length === 0 ? (
         <Text style={styles.infoText}>Brak zatwierdzonych lub wyłączonych kont.</Text>
       ) : (

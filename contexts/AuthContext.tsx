@@ -17,6 +17,7 @@ import {
   useMemo,
   useState,
 } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 
 import {
   ADMIN_EMAIL,
@@ -26,7 +27,7 @@ import {
   normalizeEmail,
 } from '../config/auth';
 import { AccessUser } from '../types/access-user';
-import { syncAccessAfterLogin } from '../utils/access-users';
+import { syncAccessAfterLogin, touchLastSeen } from '../utils/access-users';
 import { getFirebaseAuth, getFirebaseConfig, isFirebaseConfigured } from '../utils/firebase';
 
 type AuthStatus = 'loading' | 'needs_config' | 'signed_out' | 'signed_in';
@@ -141,6 +142,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessLoading(true);
     void refreshAccess();
   }, [status, user?.email, refreshAccess]);
+
+  // Oznacz „ostatnio używał” po wejściu do apki i po powrocie z tła.
+  useEffect(() => {
+    if (status !== 'signed_in' || !user?.email) return;
+    const email = normalizeEmail(user.email);
+
+    const markSeen = () => {
+      void touchLastSeen(email).catch(() => {
+        // Brak reguł / offline — nie blokuj UI.
+      });
+    };
+
+    markSeen();
+
+    const onAppState = (next: AppStateStatus) => {
+      if (next === 'active') markSeen();
+    };
+    const sub = AppState.addEventListener('change', onAppState);
+    return () => sub.remove();
+  }, [status, user?.email]);
 
   useEffect(() => {
     if (!isFirebaseConfigured()) return;

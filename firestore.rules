@@ -21,6 +21,11 @@ service cloud.firestore {
       return signedIn() && resource.data.email == normalizedEmail();
     }
 
+    function onlyTouchingPresence() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['lastSeenAt', 'updatedAt']);
+    }
+
     match /allowedUsers/{userId} {
       allow read: if isAdmin()
         || (signedIn() && resource.data.email == normalizedEmail());
@@ -50,6 +55,10 @@ service cloud.firestore {
         && request.resource.data.active == false
         && request.resource.data.displayName is string
         && request.resource.data.displayName.size() > 0;
+
+      // Każdy zalogowany użytkownik: aktualizacja „ostatnio używał” na swoim wpisie.
+      allow update: if wasSelfEmail()
+        && onlyTouchingPresence();
 
       allow delete: if isAdmin();
     }

@@ -9,4 +9,6 @@ export type AccessUser = {
   status: AccessStatus;
   createdAt: string;
   updatedAt: string;
+  /** Ostatnie uruchomienie aplikacji (ISO). Puste = jeszcze nie otwierał po update. */
+  lastSeenAt: string | null;
 };

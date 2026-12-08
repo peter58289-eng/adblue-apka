@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   collection,
   deleteDoc,
@@ -36,6 +37,7 @@ function resolveStatus(data: Record<string, unknown>): AccessStatus {
 
 function mapDoc(id: string, data: Record<string, unknown>): AccessUser {
   const status = resolveStatus(data);
+  const lastSeenRaw = data.lastSeenAt;
   return {
     id,
     email: String(data.email ?? ''),
@@ -44,7 +46,57 @@ function mapDoc(id: string, data: Record<string, unknown>): AccessUser {
     active: status === 'active',
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
+    lastSeenAt: lastSeenRaw ? timestampToIso(lastSeenRaw) : null,
   };
+}
+
+const LAST_SEEN_TOUCH_KEY = 'adblue.access.lastSeenTouchAt';
+/** Nie spamuj Firestore — max 1 zapis na 10 minut na urządzeniu. */
+const LAST_SEEN_MIN_INTERVAL_MS = 10 * 60 * 1000;
+
+/** Zapisz, że użytkownik właśnie używa aplikacji (ostatnie uruchomienie). */
+export async function touchLastSeen(email: string): Promise<void> {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return;
+
+  const now = Date.now();
+  const prevRaw = await AsyncStorage.getItem(LAST_SEEN_TOUCH_KEY);
+  if (prevRaw) {
+    const prev = Number(prevRaw);
+    if (Number.isFinite(prev) && now - prev < LAST_SEEN_MIN_INTERVAL_MS) {
+      return;
+    }
+  }
+
+  const id = docIdForEmail(normalized);
+  const ref = doc(getFirebaseDb(), COLLECTION, id);
+  const existing = await getDoc(ref);
+  if (!existing.exists()) return;
+
+  await setDoc(
+    ref,
+    {
+      lastSeenAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+  await AsyncStorage.setItem(LAST_SEEN_TOUCH_KEY, String(now));
+}
+
+/** Czy użytkownik był aktywny w ostatnich 7 dniach. */
+export function isRecentlyActive(user: AccessUser, withinMs = 7 * 24 * 60 * 60 * 1000): boolean {
+  if (!user.lastSeenAt) return false;
+  const ts = Date.parse(user.lastSeenAt);
+  if (!Number.isFinite(ts)) return false;
+  return Date.now() - ts <= withinMs;
+}
+
+export function formatLastSeenPl(user: AccessUser): string {
+  if (!user.lastSeenAt) return 'Jeszcze nie uruchomił aplikacji';
+  const ts = Date.parse(user.lastSeenAt);
+  if (!Number.isFinite(ts)) return 'Jeszcze nie uruchomił aplikacji';
+  return `Ostatnio: ${new Date(ts).toLocaleString('pl-PL')}`;
 }
 
 export async function getAccessUser(email: string): Promise<AccessUser | null> {
@@ -80,16 +132,19 @@ export async function upsertAccessUser(input: {
     { merge: true },
   );
 
+  const existingMapped = existing.exists()
+    ? mapDoc(id, existing.data() as Record<string, unknown>)
+    : null;
+
   return {
     id,
     email,
     displayName,
     status,
     active,
-    createdAt: existing.exists()
-      ? mapDoc(id, existing.data() as Record<string, unknown>).createdAt
-      : new Date().toISOString(),
+    createdAt: existingMapped?.createdAt ?? new Date().toISOString(),
     updatedAt: new Date().toISOString(),
+    lastSeenAt: existingMapped?.lastSeenAt ?? null,
   };
 }
 

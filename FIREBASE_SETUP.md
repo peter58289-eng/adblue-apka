@@ -41,7 +41,7 @@ Admin: `peter58289@gmail.com` (plik `config/auth.ts` oraz `app.json → extra.ad
 1. Build → **Firestore Database** → Create database
 2. Tryb: **production**
 3. Rules → wklej zawartość pliku `firestore.rules` z tego repozytorium → Publish  
-   (po każdej zmianie reguł w repozytorium trzeba je ponownie **Publish** w konsoli)
+   (po każdej zmianie reguł w repozytorium trzeba je ponownie **Publish** w konsoli — m.in. żeby działała kropka „ostatnio używał”)
 
 ## 5. Pierwsze logowanie (Ty jako admin)
 
