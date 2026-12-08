@@ -86,12 +86,12 @@
       "ocrSpaceApiKey": "helloworld",
       "adminEmail": "peter58289@gmail.com",
       "firebase": {
-        "apiKey": "",
-        "authDomain": "",
-        "projectId": "",
-        "storageBucket": "",
-        "messagingSenderId": "",
-        "appId": ""
+        "apiKey": "AIzaSyCX5yrzwd0mWkfcSZE6oyaqFlIkqKpo0l8",
+        "authDomain": "adblue-apka.firebaseapp.com",
+        "projectId": "adblue-apka",
+        "storageBucket": "adblue-apka.firebasestorage.app",
+        "messagingSenderId": "87120893054",
+        "appId": "1:87120893054:web:3ec25b5abe5fedaa67742f"
       },
       "eas": {
         "projectId": "3aba6ef9-f669-4e59-865d-3de25cc0580f"
