@@ -18,6 +18,13 @@ import {
   subscribeAccessUsers,
   upsertAccessUser,
 } from '../utils/access-users';
+import {
+  getSavedApkRef,
+  pickApkFile,
+  SavedApkRef,
+  shareApkFile,
+  shareInstallMessage,
+} from '../utils/share-app';
 
 function statusLabel(user: AccessUser): string {
   if (user.status === 'pending') return 'Oczekuje';
@@ -32,6 +39,8 @@ export function AccessAdminPanel() {
   const [users, setUsers] = useState<AccessUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [savedApk, setSavedApk] = useState<SavedApkRef | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +58,34 @@ export function AccessAdminPanel() {
     );
     return unsub;
   }, []);
+
+  useEffect(() => {
+    void getSavedApkRef().then(setSavedApk);
+  }, []);
+
+  const onShareApk = async (pickFresh: boolean) => {
+    setError(null);
+    setShareBusy(true);
+    try {
+      const apk = pickFresh ? await pickApkFile() : savedApk;
+      if (pickFresh && !apk) return;
+      const shared = await shareApkFile(apk);
+      setSavedApk(shared);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nie udało się udostępnić APK.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const onShareMessage = async () => {
+    setError(null);
+    try {
+      await shareInstallMessage();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nie udało się otworzyć udostępniania.');
+    }
+  };
 
   const pending = users.filter((u) => u.status === 'pending');
   const approved = users.filter((u) => u.status !== 'pending');
@@ -191,6 +228,45 @@ export function AccessAdminPanel() {
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+      <View style={[styles.card, { marginBottom: 12 }]}>
+        <Text style={styles.title}>Wyślij aplikację</Text>
+        <Text style={styles.subtitle}>
+          Wybierz plik APK z telefonu i wyślij go WhatsAppem, mailem lub Messengerem — tak jak
+          dotychczas, tylko z tego ekranu.
+        </Text>
+        {savedApk ? (
+          <Text style={styles.infoText}>Ostatnio wybrany plik: {savedApk.name}</Text>
+        ) : null}
+        <TouchableOpacity
+          style={[styles.primaryBtn, shareBusy && styles.primaryBtnDisabled]}
+          onPress={() => void onShareApk(true)}
+          disabled={shareBusy}
+          accessibilityRole="button">
+          {shareBusy ? (
+            <ActivityIndicator color={colors.textInverse} />
+          ) : (
+            <Text style={styles.primaryBtnText}>
+              {savedApk ? 'Wybierz APK i wyślij' : 'Udostępnij APK'}
+            </Text>
+          )}
+        </TouchableOpacity>
+        {savedApk ? (
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            onPress={() => void onShareApk(false)}
+            disabled={shareBusy}
+            accessibilityRole="button">
+            <Text style={styles.secondaryBtnText}>Wyślij ponownie ten sam APK</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity
+          style={styles.secondaryBtn}
+          onPress={() => void onShareMessage()}
+          accessibilityRole="button">
+          <Text style={styles.secondaryBtnText}>Wyślij samą instrukcję (tekst)</Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.card}>
         <Text style={styles.title}>Dodaj dostęp od razu</Text>
         <Text style={styles.subtitle}>
