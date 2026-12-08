@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,6 +14,8 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAuthStyles } from '../styles/auth-styles';
+
+const APP_VERSION = Constants.expoConfig?.version ?? '?';
 
 export function LoginScreen() {
   const { colors } = useAppTheme();
