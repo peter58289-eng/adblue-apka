@@ -1,10 +1,35 @@
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
-import { extractTextFromImage, isSupported as isOnDeviceOcrSupported } from 'expo-text-extractor';
 
 import { parseOrderFromOcrText } from './parse-order-from-text';
 import { getGoogleMapsApiKeys } from './maps-config';
+
+type ExtractTextFromImage = (uri: string) => Promise<string[]>;
+
+/** expo-text-extractor wymaga custom/dev build — w Expo Go ładujemy opcjonalnie. */
+function loadOnDeviceOcr(): {
+  extractTextFromImage: ExtractTextFromImage | null;
+  isSupported: boolean;
+} {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-text-extractor') as {
+      extractTextFromImage: ExtractTextFromImage;
+      isSupported?: boolean;
+    };
+    return {
+      extractTextFromImage: mod.extractTextFromImage,
+      isSupported: Boolean(mod.isSupported),
+    };
+  } catch {
+    return { extractTextFromImage: null, isSupported: false };
+  }
+}
+
+const onDeviceOcr = loadOnDeviceOcr();
+const extractTextFromImage = onDeviceOcr.extractTextFromImage;
+const isOnDeviceOcrSupported = onDeviceOcr.isSupported;
 
 export type ExtractedOrder = {
   address: string;
@@ -81,7 +106,7 @@ function considerResult(
 
 /** OCR na telefonie — ML Kit (Android) / Vision (iOS). Nie wymaga internetu. */
 async function recognizeOnDevice(uri: string): Promise<{ text: string | null; error: string | null }> {
-  if (!isOnDeviceOcrSupported) {
+  if (!isOnDeviceOcrSupported || !extractTextFromImage) {
     return { text: null, error: 'OCR na urządzeniu niedostępny na tej platformie.' };
   }
   try {
