@@ -1,13 +1,14 @@
 {
   "name": "adblue-apka",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "docs:pdf": "node scripts/generate-instruction-pdf.mjs"
+    "docs:pdf": "node scripts/generate-instruction-pdf.mjs",
+    "build:apk": "eas build -p android --profile production"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
@@ -37,6 +38,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eas-cli": "^16.17.4",
     "marked": "^18.0.5",
     "typescript": "~6.0.3"
   },
