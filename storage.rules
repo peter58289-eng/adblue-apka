@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.email.lower() == 'peter58289@gmail.com';
+    }
+
+    // Najnowszy APK do wysyłki kierowcom — czyta zalogowany użytkownik, wgrywa tylko admin.
+    match /releases/{fileName} {
+      allow read: if signedIn();
+      allow write: if isAdmin()
+        && request.resource.size < 200 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/vnd.android.package-archive'
+          || request.resource.contentType == 'application/octet-stream'
+        );
+    }
+  }
+}

@@ -11,6 +11,7 @@ import {
   getReactNativePersistence,
 } from 'firebase/auth';
 import { Firestore, getFirestore } from 'firebase/firestore';
+import { FirebaseStorage, getStorage } from 'firebase/storage';
 
 export type FirebaseWebConfig = {
   apiKey: string;
@@ -51,6 +52,7 @@ export function isFirebaseConfigured(): boolean {
 
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
+let storageInstance: FirebaseStorage | null = null;
 
 function getOrInitApp(): FirebaseApp {
   const config = getFirebaseConfig();
@@ -78,4 +80,10 @@ export function getFirebaseDb(): Firestore {
   if (dbInstance) return dbInstance;
   dbInstance = getFirestore(getOrInitApp());
   return dbInstance;
+}
+
+export function getFirebaseStorage(): FirebaseStorage {
+  if (storageInstance) return storageInstance;
+  storageInstance = getStorage(getOrInitApp());
+  return storageInstance;
 }

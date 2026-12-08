@@ -19,11 +19,13 @@ import {
   upsertAccessUser,
 } from '../utils/access-users';
 import {
+  getRemoteApkInfo,
   getSavedApkRef,
-  pickApkFile,
+  pickAndShareApkOnce,
   SavedApkRef,
-  shareApkFile,
+  shareAppApk,
   shareInstallMessage,
+  uploadApkIntoApp,
 } from '../utils/share-app';
 
 function statusLabel(user: AccessUser): string {
@@ -41,6 +43,7 @@ export function AccessAdminPanel() {
   const [busy, setBusy] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [savedApk, setSavedApk] = useState<SavedApkRef | null>(null);
+  const [remoteApkLabel, setRemoteApkLabel] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -59,17 +62,44 @@ export function AccessAdminPanel() {
     return unsub;
   }, []);
 
+  const refreshApkStatus = async () => {
+    const [local, remote] = await Promise.all([getSavedApkRef(), getRemoteApkInfo()]);
+    setSavedApk(local);
+    if (remote) {
+      const when = remote.updatedAt
+        ? new Date(remote.updatedAt).toLocaleString('pl-PL')
+        : 'nieznana data';
+      const mb = (remote.size / (1024 * 1024)).toFixed(1);
+      setRemoteApkLabel(`APK w aplikacji · ${mb} MB · ${when}`);
+    } else {
+      setRemoteApkLabel(null);
+    }
+  };
+
   useEffect(() => {
-    void getSavedApkRef().then(setSavedApk);
+    void refreshApkStatus();
   }, []);
 
-  const onShareApk = async (pickFresh: boolean) => {
+  const onUploadApk = async () => {
     setError(null);
     setShareBusy(true);
     try {
-      const apk = pickFresh ? await pickApkFile() : savedApk;
-      if (pickFresh && !apk) return;
-      const shared = await shareApkFile(apk);
+      const uploaded = await uploadApkIntoApp();
+      setSavedApk(uploaded);
+      await refreshApkStatus();
+      Alert.alert('Gotowe', 'Najnowszy APK jest już w aplikacji. Możesz go wysyłać jednym kliknięciem.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nie udało się wgrać APK.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const onShareApk = async () => {
+    setError(null);
+    setShareBusy(true);
+    try {
+      const shared = await shareAppApk();
       setSavedApk(shared);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Nie udało się udostępnić APK.');
@@ -84,6 +114,18 @@ export function AccessAdminPanel() {
       await shareInstallMessage();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Nie udało się otworzyć udostępniania.');
+    }
+  };
+
+  const onSharePickedOnce = async () => {
+    setError(null);
+    setShareBusy(true);
+    try {
+      await pickAndShareApkOnce();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nie udało się udostępnić APK.');
+    } finally {
+      setShareBusy(false);
     }
   };
 
@@ -231,39 +273,46 @@ export function AccessAdminPanel() {
       <View style={[styles.card, { marginBottom: 12 }]}>
         <Text style={styles.title}>Wyślij aplikację</Text>
         <Text style={styles.subtitle}>
-          Wybierz plik APK z telefonu i wyślij go WhatsAppem, mailem lub Messengerem — tak jak
-          dotychczas, tylko z tego ekranu.
+          Raz wgrywasz najnowszy APK do aplikacji, a potem wysyłasz go jednym kliknięciem — tak jak
+          instrukcję tekstową, bez szukania pliku na telefonie.
         </Text>
-        {savedApk ? (
-          <Text style={styles.infoText}>Ostatnio wybrany plik: {savedApk.name}</Text>
-        ) : null}
+        {remoteApkLabel ? (
+          <Text style={styles.infoText}>{remoteApkLabel}</Text>
+        ) : (
+          <Text style={styles.infoText}>Nie ma jeszcze APK w aplikacji — wgraj go poniżej.</Text>
+        )}
         <TouchableOpacity
           style={[styles.primaryBtn, shareBusy && styles.primaryBtnDisabled]}
-          onPress={() => void onShareApk(true)}
+          onPress={() => void onShareApk()}
           disabled={shareBusy}
           accessibilityRole="button">
           {shareBusy ? (
             <ActivityIndicator color={colors.textInverse} />
           ) : (
-            <Text style={styles.primaryBtnText}>
-              {savedApk ? 'Wybierz APK i wyślij' : 'Udostępnij APK'}
-            </Text>
+            <Text style={styles.primaryBtnText}>Wyślij aplikację (APK)</Text>
           )}
         </TouchableOpacity>
-        {savedApk ? (
-          <TouchableOpacity
-            style={styles.secondaryBtn}
-            onPress={() => void onShareApk(false)}
-            disabled={shareBusy}
-            accessibilityRole="button">
-            <Text style={styles.secondaryBtnText}>Wyślij ponownie ten sam APK</Text>
-          </TouchableOpacity>
-        ) : null}
         <TouchableOpacity
           style={styles.secondaryBtn}
           onPress={() => void onShareMessage()}
           accessibilityRole="button">
           <Text style={styles.secondaryBtnText}>Wyślij samą instrukcję (tekst)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.secondaryBtn}
+          onPress={() => void onUploadApk()}
+          disabled={shareBusy}
+          accessibilityRole="button">
+          <Text style={styles.secondaryBtnText}>
+            {remoteApkLabel ? 'Wgraj nowszy APK do aplikacji' : 'Wgraj najnowszy APK do aplikacji'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.secondaryBtn}
+          onPress={() => void onSharePickedOnce()}
+          disabled={shareBusy}
+          accessibilityRole="button">
+          <Text style={styles.secondaryBtnText}>Awaryjnie: wybierz APK z telefonu i wyślij</Text>
         </TouchableOpacity>
       </View>
 
