@@ -1,6 +1,8 @@
 # Wdrożenie MyAdBlue Asystent (APK)
 
-Ta wersja (**1.1.0**) zastępuje starą instalację na telefonie — ten sam pakiet `com.piotrsz.adblueapka`, więc Android zaktualizuje aplikację (dane lokalne zostają).
+Ta wersja (**1.1.1**) zastępuje starą instalację na telefonie — ten sam pakiet `com.piotrsz.adblueapka`, więc Android zaktualizuje aplikację (dane lokalne zostają).
+
+> **Uwaga (Expo 58 + mapy):** release APK bez reguł ProGuard dla WorkManager/Room potrafi od razu się zamykać po splashu. W `app.json` jest już `expo-build-properties` z odpowiednimi `-keep` — po zmianie zawsze rób **nowy** build EAS.
 
 ## Przed buildem (Firebase)
 

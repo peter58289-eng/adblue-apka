@@ -2,7 +2,7 @@
   "expo": {
     "name": "MyAdBlue Asystent",
     "slug": "adblue-apka",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "adblueapka",
@@ -80,7 +80,15 @@
       ],
       "expo-document-picker",
       "expo-sharing",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }"
+          }
+        }
+      ]
     ],
     "extra": {
       "googleMapsApiKey": "AIzaSyD-8W-3LmNau26msQkKvrJOz8qwwPIVHDI",

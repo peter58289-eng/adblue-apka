@@ -27,9 +27,21 @@ function loadOnDeviceOcr(): {
   }
 }
 
-const onDeviceOcr = loadOnDeviceOcr();
-const extractTextFromImage = onDeviceOcr.extractTextFromImage;
-const isOnDeviceOcrSupported = onDeviceOcr.isSupported;
+// Lazy — nie ładuj natywnego OCR przy starcie aplikacji (unikamy crashy poza ekranem skanowania).
+let extractTextFromImage: ExtractTextFromImage | null | undefined;
+let isOnDeviceOcrSupported: boolean | undefined;
+
+function getOnDeviceOcr() {
+  if (extractTextFromImage === undefined) {
+    const loaded = loadOnDeviceOcr();
+    extractTextFromImage = loaded.extractTextFromImage;
+    isOnDeviceOcrSupported = loaded.isSupported;
+  }
+  return {
+    extractTextFromImage: extractTextFromImage ?? null,
+    isSupported: Boolean(isOnDeviceOcrSupported),
+  };
+}
 
 export type ExtractedOrder = {
   address: string;
@@ -106,11 +118,12 @@ function considerResult(
 
 /** OCR na telefonie — ML Kit (Android) / Vision (iOS). Nie wymaga internetu. */
 async function recognizeOnDevice(uri: string): Promise<{ text: string | null; error: string | null }> {
-  if (!isOnDeviceOcrSupported || !extractTextFromImage) {
+  const ocr = getOnDeviceOcr();
+  if (!ocr.isSupported || !ocr.extractTextFromImage) {
     return { text: null, error: 'OCR na urządzeniu niedostępny na tej platformie.' };
   }
   try {
-    const lines = await extractTextFromImage(uri);
+    const lines = await ocr.extractTextFromImage(uri);
     const text = (lines ?? []).map((l) => String(l).trim()).filter(Boolean).join('\n');
     if (!text) {
       return { text: null, error: 'Na zdjęciu nie rozpoznano tekstu (OCR lokalny).' };
