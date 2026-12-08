@@ -18,15 +18,19 @@ import {
   View,
 } from 'react-native';
 
+import { AccessDeniedScreen } from './components/AccessDeniedScreen';
 import { AppMenu } from './components/AppMenu';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { FirebaseSetupScreen } from './components/FirebaseSetupScreen';
 import { LoadingCard } from './components/LoadingCard';
+import { LoginScreen } from './components/LoginScreen';
 import { PreparedTourCard } from './components/PreparedTourCard';
 import { PreparedTourStats } from './components/PreparedTourStats';
 import { TourRouteMap } from './components/TourRouteMap';
 import { UnloadingCard } from './components/UnloadingCard';
 import { WorkDaysScreen } from './components/WorkDaysScreen';
 import { FuelingsScreen } from './components/FuelingsScreen';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppThemeProvider, useAppTheme } from './contexts/AppThemeContext';
 import { useTours } from './hooks/use-tours';
 import { createAppStyles } from './styles/create-app-styles';
@@ -1731,11 +1735,42 @@ function AppContent() {
   );
 }
 
+function AuthGate() {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createAppStyles(colors), [colors]);
+  const { status, hasAppAccess, accessLoading } = useAuth();
+
+  if (status === 'needs_config') {
+    return <FirebaseSetupScreen />;
+  }
+
+  if (status === 'loading' || (status === 'signed_in' && accessLoading && !hasAppAccess)) {
+    return (
+      <View style={styles.loadingScreen}>
+        <ActivityIndicator size="large" color={colors.accent} />
+        <Text style={[styles.loadingLabel, { color: colors.text }]}>Logowanie…</Text>
+      </View>
+    );
+  }
+
+  if (status === 'signed_out') {
+    return <LoginScreen />;
+  }
+
+  if (!hasAppAccess) {
+    return <AccessDeniedScreen />;
+  }
+
+  return <AppContent />;
+}
+
 export default function App() {
   return (
     <AppErrorBoundary>
       <AppThemeProvider>
-        <AppContent />
+        <AuthProvider>
+          <AuthGate />
+        </AuthProvider>
       </AppThemeProvider>
     </AppErrorBoundary>
   );

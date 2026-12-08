@@ -5,6 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "scheme": "adblueapka",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
@@ -14,6 +15,7 @@
     },
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.piotrsz.adblueapka",
       "infoPlist": {
         "LSApplicationQueriesSchemes": [
           "comgooglemaps"
@@ -82,6 +84,15 @@
     "extra": {
       "googleMapsApiKey": "AIzaSyD-8W-3LmNau26msQkKvrJOz8qwwPIVHDI",
       "ocrSpaceApiKey": "helloworld",
+      "adminEmail": "peter58289@gmail.com",
+      "firebase": {
+        "apiKey": "",
+        "authDomain": "",
+        "projectId": "",
+        "storageBucket": "",
+        "messagingSenderId": "",
+        "appId": ""
+      },
       "eas": {
         "projectId": "3aba6ef9-f669-4e59-865d-3de25cc0580f"
       }

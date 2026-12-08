@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Text, TouchableOpacity, View } from 'react-native';
 
+import { useAuth } from '../contexts/AuthContext';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAppStyles } from '../styles/create-app-styles';
 import { ThemeMode } from '../types/app-theme';
@@ -15,8 +16,11 @@ const WorkTimeArchivePanel = lazy(() =>
 const FuelingsArchivePanel = lazy(() =>
   import('./FuelingsArchivePanel').then((module) => ({ default: module.FuelingsArchivePanel })),
 );
+const AccessAdminPanel = lazy(() =>
+  import('./AccessAdminPanel').then((module) => ({ default: module.AccessAdminPanel })),
+);
 
-type MenuPanel = 'list' | 'settings' | 'important' | 'work-time-archive' | 'fuelings-archive';
+type MenuPanel = 'list' | 'settings' | 'important' | 'work-time-archive' | 'fuelings-archive' | 'access';
 
 type Props = {
   archiveCount?: number;
@@ -31,6 +35,7 @@ export function AppMenu({
 }: Props) {
   const { mode, setThemeMode, colors } = useAppTheme();
   const styles = useMemo(() => createAppStyles(colors), [colors]);
+  const { isAdmin, email, access, signOut } = useAuth();
   const [panel, setPanel] = useState<MenuPanel>('list');
 
   useEffect(() => {
@@ -58,7 +63,7 @@ export function AppMenu({
             <Text style={styles.menuBackText}>Menu</Text>
           </TouchableOpacity>
           <Text style={styles.menuTitle}>Ustawienia</Text>
-          <Text style={styles.menuSubtitle}>Motyw aplikacji</Text>
+          <Text style={styles.menuSubtitle}>Motyw aplikacji i konto</Text>
         </View>
         <View style={styles.menuContent}>
           <View style={styles.menuThemeRow}>
@@ -85,6 +90,20 @@ export function AppMenu({
                 </Text>
               </TouchableOpacity>
             </View>
+          </View>
+
+          <View style={[styles.menuThemeRow, { marginTop: 12, flexDirection: 'column', alignItems: 'flex-start' }]}>
+            <Text style={styles.menuThemeLabel}>Zalogowano</Text>
+            <Text style={{ marginTop: 4, color: colors.textMuted, fontSize: 13 }}>
+              {access?.displayName ? `${access.displayName} · ` : ''}
+              {email}
+            </Text>
+            <TouchableOpacity
+              style={{ marginTop: 10 }}
+              onPress={() => void signOut()}
+              accessibilityRole="button">
+              <Text style={{ color: colors.danger, fontWeight: '700', fontSize: 14 }}>Wyloguj</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </View>
@@ -169,6 +188,32 @@ export function AppMenu({
     );
   }
 
+  if (panel === 'access' && isAdmin) {
+    return (
+      <View style={styles.menuScreen}>
+        <View style={styles.menuHeader}>
+          <TouchableOpacity
+            style={styles.menuBackBtn}
+            onPress={() => setPanel('list')}
+            accessibilityRole="button">
+            <Ionicons name="chevron-back" size={22} color={colors.accent} />
+            <Text style={styles.menuBackText}>Menu</Text>
+          </TouchableOpacity>
+          <Text style={styles.menuTitle}>Dostęp do aplikacji</Text>
+          <Text style={styles.menuSubtitle}>Dodawaj i wyłączaj konta kierowców</Text>
+        </View>
+        <Suspense
+          fallback={
+            <View style={styles.menuContent}>
+              <ActivityIndicator size="large" color={colors.accent} />
+            </View>
+          }>
+          <AccessAdminPanel />
+        </Suspense>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.menuScreen}>
       <View style={styles.menuHeader}>
@@ -239,6 +284,20 @@ export function AppMenu({
           <Text style={styles.menuLinkChevron}>›</Text>
         </TouchableOpacity>
 
+        {isAdmin ? (
+          <TouchableOpacity
+            style={styles.menuLinkBtn}
+            onPress={() => setPanel('access')}
+            accessibilityRole="button">
+            <Ionicons name="people-outline" size={22} color={colors.accent} style={styles.menuLinkIconWrap} />
+            <View style={styles.menuLinkBody}>
+              <Text style={styles.menuLinkTitle}>Dostęp do aplikacji</Text>
+              <Text style={styles.menuLinkHint}>Imię, e-mail, włącz / wyłącz</Text>
+            </View>
+            <Text style={styles.menuLinkChevron}>›</Text>
+          </TouchableOpacity>
+        ) : null}
+
         <TouchableOpacity
           style={styles.menuLinkBtn}
           onPress={() => setPanel('settings')}
@@ -246,7 +305,7 @@ export function AppMenu({
           <Ionicons name="settings-outline" size={22} color={colors.accentSoft} style={styles.menuLinkIconWrap} />
           <View style={styles.menuLinkBody}>
             <Text style={styles.menuLinkTitle}>Ustawienia</Text>
-            <Text style={styles.menuLinkHint}>Motyw jasny / ciemny</Text>
+            <Text style={styles.menuLinkHint}>Motyw, konto, wylogowanie</Text>
           </View>
           <Text style={styles.menuLinkChevron}>›</Text>
         </TouchableOpacity>
