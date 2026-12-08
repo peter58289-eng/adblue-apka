@@ -9,11 +9,12 @@ import {
   View,
 } from 'react-native';
 
-import { normalizeEmail } from '../config/auth';
+import { isAdminEmail, normalizeEmail } from '../config/auth';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAuthStyles } from '../styles/auth-styles';
 import { AccessUser } from '../types/access-user';
 import {
+  removeAccessUser,
   setAccessUserStatus,
   subscribeAccessUsers,
   upsertAccessUser,
@@ -219,6 +220,33 @@ export function AccessAdminPanel() {
     );
   };
 
+  const confirmDeleteUser = (user: AccessUser) => {
+    if (isAdminEmail(user.email)) {
+      Alert.alert('Nie można usunąć', 'Konta administratora nie da się usunąć z listy.');
+      return;
+    }
+    Alert.alert(
+      'Usuń użytkownika',
+      `Na pewno usunąć ${user.displayName || 'tego użytkownika'} (${user.email}) z listy?\n\nTej operacji nie da się cofnąć.`,
+      [
+        { text: 'Anuluj', style: 'cancel' },
+        {
+          text: 'Usuń',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              try {
+                await removeAccessUser(user.email);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Nie udało się usunąć użytkownika.');
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
+
   const renderUserRow = (user: AccessUser, mode: 'pending' | 'list') => (
     <View key={user.id} style={styles.userRow}>
       <View style={styles.userBody}>
@@ -258,11 +286,20 @@ export function AccessAdminPanel() {
             </TouchableOpacity>
           </>
         ) : (
-          <TouchableOpacity onPress={() => toggleActive(user)} accessibilityRole="button">
-            <Text style={user.status === 'active' ? styles.actionText : styles.actionTextEnable}>
-              {user.status === 'active' ? 'Wyłącz' : 'Włącz'}
-            </Text>
-          </TouchableOpacity>
+          <>
+            {!isAdminEmail(user.email) ? (
+              <TouchableOpacity onPress={() => toggleActive(user)} accessibilityRole="button">
+                <Text style={user.status === 'active' ? styles.actionText : styles.actionTextEnable}>
+                  {user.status === 'active' ? 'Wyłącz' : 'Włącz'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {user.status === 'disabled' && !isAdminEmail(user.email) ? (
+              <TouchableOpacity onPress={() => confirmDeleteUser(user)} accessibilityRole="button">
+                <Text style={styles.actionText}>Usuń</Text>
+              </TouchableOpacity>
+            ) : null}
+          </>
         )}
       </View>
     </View>
