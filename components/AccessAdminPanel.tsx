@@ -273,8 +273,8 @@ export function AccessAdminPanel() {
       <View style={[styles.card, { marginBottom: 12 }]}>
         <Text style={styles.title}>Wyślij aplikację</Text>
         <Text style={styles.subtitle}>
-          Raz wgrywasz najnowszy APK do aplikacji, a potem wysyłasz go jednym kliknięciem — tak jak
-          instrukcję tekstową, bez szukania pliku na telefonie.
+          Raz wgrywasz najnowszy APK do aplikacji, a potem jednym kliknięciem wysyłasz plik razem z
+          instrukcją — WhatsApp, e-mail lub Messenger, bez szukania pliku na telefonie.
         </Text>
         {remoteApkLabel ? (
           <Text style={styles.infoText}>{remoteApkLabel}</Text>
@@ -289,14 +289,8 @@ export function AccessAdminPanel() {
           {shareBusy ? (
             <ActivityIndicator color={colors.textInverse} />
           ) : (
-            <Text style={styles.primaryBtnText}>Wyślij aplikację (APK)</Text>
+            <Text style={styles.primaryBtnText}>Wyślij aplikację (APK + instrukcja)</Text>
           )}
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.secondaryBtn}
-          onPress={() => void onShareMessage()}
-          accessibilityRole="button">
-          <Text style={styles.secondaryBtnText}>Wyślij samą instrukcję (tekst)</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.secondaryBtn}
@@ -313,6 +307,12 @@ export function AccessAdminPanel() {
           disabled={shareBusy}
           accessibilityRole="button">
           <Text style={styles.secondaryBtnText}>Awaryjnie: wybierz APK z telefonu i wyślij</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.secondaryBtn}
+          onPress={() => void onShareMessage()}
+          accessibilityRole="button">
+          <Text style={styles.secondaryBtnText}>Tylko instrukcja (bez pliku)</Text>
         </TouchableOpacity>
       </View>
 

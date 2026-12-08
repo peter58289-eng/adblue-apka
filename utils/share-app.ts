@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
 import { getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
-import { Share } from 'react-native';
+import { Platform, Share } from 'react-native';
 
 import { getFirebaseStorage } from './firebase';
 
@@ -11,6 +12,12 @@ export const APP_APK_FILE_NAME = 'MyAdBlue-Asystent.apk';
 export const APP_APK_STORAGE_PATH = `releases/${APP_APK_FILE_NAME}`;
 
 const LOCAL_VERSION_KEY = 'adblue.share.apkRemoteUpdated';
+
+export const INSTALL_SHARE_MESSAGE =
+  'Cześć! Wysyłam aplikację MyAdBlue Asystent.\n\n' +
+  '1. Zainstaluj dołączony plik APK (włącz instalację z nieznanych źródeł, jeśli Android o to poprosi).\n' +
+  '2. Otwórz apkę i zaloguj się: imię i nazwisko + e-mail.\n' +
+  '3. Po zalogowaniu poczekaj na zatwierdzenie dostępu przeze mnie.\n';
 
 export type SavedApkRef = {
   uri: string;
@@ -137,21 +144,58 @@ export async function ensureApkReadyForShare(): Promise<SavedApkRef> {
   };
 }
 
-/** Jedno kliknięcie: wyślij APK z aplikacji (WhatsApp / e-mail / Messenger). */
-export async function shareAppApk(): Promise<SavedApkRef> {
-  const apk = await ensureApkReadyForShare();
+/** Wyślij APK razem z instrukcją tekstową w jednym oknie udostępniania. */
+async function shareApkWithInstructions(apkUri: string): Promise<void> {
+  if (Platform.OS === 'android') {
+    const contentUri = await FileSystem.getContentUriAsync(apkUri);
+    try {
+      await IntentLauncher.startActivityAsync('android.intent.action.SEND', {
+        type: 'application/vnd.android.package-archive',
+        extra: {
+          'android.intent.extra.SUBJECT': 'MyAdBlue Asystent',
+          'android.intent.extra.TEXT': INSTALL_SHARE_MESSAGE,
+          'android.intent.extra.STREAM': contentUri,
+        },
+        flags: 1,
+      });
+      return;
+    } catch {
+      // fallback poniżej
+    }
+  }
+
+  if (Platform.OS === 'ios') {
+    await Share.share({
+      title: 'MyAdBlue Asystent',
+      message: INSTALL_SHARE_MESSAGE,
+      url: apkUri,
+    });
+    return;
+  }
+
   if (!(await Sharing.isAvailableAsync())) {
     throw new Error('Udostępnianie plików nie jest dostępne na tym urządzeniu.');
   }
-  await Sharing.shareAsync(apk.uri, {
+  // Ostateczny fallback: najpierw instrukcja, zaraz potem plik.
+  await Share.share({
+    title: 'MyAdBlue Asystent',
+    message: INSTALL_SHARE_MESSAGE,
+  });
+  await Sharing.shareAsync(apkUri, {
     mimeType: 'application/vnd.android.package-archive',
-    dialogTitle: 'Wyślij MyAdBlue Asystent',
+    dialogTitle: 'Wyślij plik APK MyAdBlue Asystent',
     UTI: 'public.data',
   });
+}
+
+/** Jedno kliknięcie: APK + instrukcja (WhatsApp / e-mail / Messenger). */
+export async function shareAppApk(): Promise<SavedApkRef> {
+  const apk = await ensureApkReadyForShare();
+  await shareApkWithInstructions(apk.uri);
   return apk;
 }
 
-/** Awaryjnie: wybierz APK z telefonu i wyślij bez wgrywania do chmury. */
+/** Awaryjnie: wybierz APK z telefonu i wyślij z instrukcją (bez wgrywania do chmury). */
 export async function pickAndShareApkOnce(): Promise<void> {
   const result = await DocumentPicker.getDocumentAsync({
     type: [
@@ -163,24 +207,12 @@ export async function pickAndShareApkOnce(): Promise<void> {
     multiple: false,
   });
   if (result.canceled || !result.assets?.[0]) return;
-  if (!(await Sharing.isAvailableAsync())) {
-    throw new Error('Udostępnianie plików nie jest dostępne na tym urządzeniu.');
-  }
-  await Sharing.shareAsync(result.assets[0].uri, {
-    mimeType: 'application/vnd.android.package-archive',
-    dialogTitle: 'Wyślij MyAdBlue Asystent',
-  });
+  await shareApkWithInstructions(result.assets[0].uri);
 }
 
 export async function shareInstallMessage(): Promise<void> {
-  const message =
-    'Cześć! Wysyłam aplikację MyAdBlue Asystent.\n\n' +
-    '1. Zainstaluj plik APK (włącz instalację z nieznanych źródeł, jeśli Android o to poprosi).\n' +
-    '2. Otwórz apkę i zaloguj się: imię i nazwisko + e-mail.\n' +
-    '3. Po zalogowaniu poczekaj na zatwierdzenie dostępu przeze mnie.\n';
-
   await Share.share({
-    message,
+    message: INSTALL_SHARE_MESSAGE,
     title: 'MyAdBlue Asystent',
   });
 }
