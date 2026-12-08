@@ -17,7 +17,7 @@ export const INSTALL_SHARE_MESSAGE =
   'Cześć! Wysyłam aplikację MyAdBlue Asystent.\n\n' +
   '1. Zainstaluj dołączony plik APK (włącz instalację z nieznanych źródeł, jeśli Android o to poprosi).\n' +
   '2. Otwórz apkę i zaloguj się: imię i nazwisko + e-mail.\n' +
-  '3. Po zalogowaniu poczekaj na zatwierdzenie dostępu przeze mnie.\n';
+  '3. Po zalogowaniu poczekaj na zatwierdzenie dostępu przeze mnie (jeśli jeszcze nie masz dostępu).\n';
 
 export type SavedApkRef = {
   uri: string;
@@ -144,17 +144,41 @@ export async function ensureApkReadyForShare(): Promise<SavedApkRef> {
   };
 }
 
-/** Wyślij APK razem z instrukcją tekstową w jednym oknie udostępniania. */
-async function shareApkWithInstructions(apkUri: string): Promise<void> {
+function buildInstallMessage(recipientName?: string): string {
+  const hello = recipientName?.trim()
+    ? `Cześć ${recipientName.trim()}!`
+    : 'Cześć!';
+  return (
+    `${hello} Wysyłam aplikację MyAdBlue Asystent.\n\n` +
+    '1. Zainstaluj dołączony plik APK (włącz instalację z nieznanych źródeł, jeśli Android o to poprosi).\n' +
+    '2. Otwórz apkę i zaloguj się: imię i nazwisko + e-mail.\n' +
+    '3. Po zalogowaniu poczekaj na zatwierdzenie dostępu przeze mnie (jeśli jeszcze nie masz dostępu).\n'
+  );
+}
+
+/** Wyślij APK razem z instrukcją; opcjonalnie od razu na wskazany e-mail. */
+async function shareApkWithInstructions(
+  apkUri: string,
+  options?: { email?: string; recipientName?: string },
+): Promise<void> {
+  const message = buildInstallMessage(options?.recipientName);
+  const email = options?.email ? options.email.trim().toLowerCase() : '';
+  const subject = 'MyAdBlue Asystent — instalacja';
+
   if (Platform.OS === 'android') {
     const contentUri = await FileSystem.getContentUriAsync(apkUri);
     try {
       await IntentLauncher.startActivityAsync('android.intent.action.SEND', {
         type: 'application/vnd.android.package-archive',
         extra: {
-          'android.intent.extra.SUBJECT': 'MyAdBlue Asystent',
-          'android.intent.extra.TEXT': INSTALL_SHARE_MESSAGE,
+          'android.intent.extra.SUBJECT': subject,
+          'android.intent.extra.TEXT': message,
           'android.intent.extra.STREAM': contentUri,
+          ...(email
+            ? {
+                'android.intent.extra.EMAIL': [email],
+              }
+            : {}),
         },
         flags: 1,
       });
@@ -166,8 +190,8 @@ async function shareApkWithInstructions(apkUri: string): Promise<void> {
 
   if (Platform.OS === 'ios') {
     await Share.share({
-      title: 'MyAdBlue Asystent',
-      message: INSTALL_SHARE_MESSAGE,
+      title: subject,
+      message: email ? `${message}\n\nDo: ${email}` : message,
       url: apkUri,
     });
     return;
@@ -178,12 +202,12 @@ async function shareApkWithInstructions(apkUri: string): Promise<void> {
   }
   // Ostateczny fallback: najpierw instrukcja, zaraz potem plik.
   await Share.share({
-    title: 'MyAdBlue Asystent',
-    message: INSTALL_SHARE_MESSAGE,
+    title: subject,
+    message: email ? `${message}\n\nDo: ${email}` : message,
   });
   await Sharing.shareAsync(apkUri, {
     mimeType: 'application/vnd.android.package-archive',
-    dialogTitle: 'Wyślij plik APK MyAdBlue Asystent',
+    dialogTitle: email ? `Wyślij APK na ${email}` : 'Wyślij plik APK MyAdBlue Asystent',
     UTI: 'public.data',
   });
 }
@@ -192,6 +216,16 @@ async function shareApkWithInstructions(apkUri: string): Promise<void> {
 export async function shareAppApk(): Promise<SavedApkRef> {
   const apk = await ensureApkReadyForShare();
   await shareApkWithInstructions(apk.uri);
+  return apk;
+}
+
+/** APK + instrukcja od razu na podany e-mail (otwiera pocztę z adresatem). */
+export async function shareAppApkToEmail(
+  email: string,
+  recipientName?: string,
+): Promise<SavedApkRef> {
+  const apk = await ensureApkReadyForShare();
+  await shareApkWithInstructions(apk.uri, { email, recipientName });
   return apk;
 }
 
@@ -212,7 +246,7 @@ export async function pickAndShareApkOnce(): Promise<void> {
 
 export async function shareInstallMessage(): Promise<void> {
   await Share.share({
-    message: INSTALL_SHARE_MESSAGE,
+    message: buildInstallMessage(),
     title: 'MyAdBlue Asystent',
   });
 }

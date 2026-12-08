@@ -27,6 +27,7 @@ import {
   pickAndShareApkOnce,
   SavedApkRef,
   shareAppApk,
+  shareAppApkToEmail,
   shareInstallMessage,
   uploadApkIntoApp,
 } from '../utils/share-app';
@@ -150,6 +151,21 @@ export function AccessAdminPanel() {
     setBusy(true);
     try {
       await upsertAccessUser({ email: mail, displayName: name, status: 'active' });
+      try {
+        await shareAppApkToEmail(mail, name);
+        await refreshApkStatus();
+        Alert.alert(
+          'Dostęp dodany',
+          `Konto ${name} jest aktywne.\n\nOtwórz pocztę (np. Gmail) z adresem ${mail}, sprawdź wiadomość z APK i instrukcją, potem naciśnij Wyślij.`,
+        );
+      } catch (shareErr) {
+        Alert.alert(
+          'Dostęp dodany',
+          shareErr instanceof Error
+            ? `${shareErr.message}\n\nDostęp jest już na liście — wgraj APK (jeśli trzeba) i użyj „Wyślij aplikację”, albo spróbuj ponownie.`
+            : 'Dostęp jest na liście, ale nie udało się otworzyć wysyłki APK. Użyj „Wyślij aplikację”.',
+        );
+      }
       setDisplayName('');
       setEmail('');
     } catch (err) {
@@ -373,7 +389,8 @@ export function AccessAdminPanel() {
       <View style={styles.card}>
         <Text style={styles.title}>Dodaj dostęp od razu</Text>
         <Text style={styles.subtitle}>
-          Możesz też wcześniej dodać kierowcę — wtedy nie będzie czekał na liście oczekujących.
+          Dodaje kierowcę z dostępem i od razu otwiera wysyłkę APK + instrukcji na wpisany e-mail
+          (tak jak „Wyślij aplikację”). W poczcie wystarczy potwierdzić Wyślij.
         </Text>
         <View style={styles.fieldBlock}>
           <Text style={styles.label}>Imię i nazwisko</Text>
@@ -408,7 +425,7 @@ export function AccessAdminPanel() {
           {busy ? (
             <ActivityIndicator color={colors.textInverse} />
           ) : (
-            <Text style={styles.primaryBtnText}>Dodaj dostęp</Text>
+            <Text style={styles.primaryBtnText}>Dodaj dostęp i wyślij APK</Text>
           )}
         </TouchableOpacity>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
