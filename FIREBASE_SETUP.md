@@ -40,21 +40,24 @@ Admin: `peter58289@gmail.com` (plik `config/auth.ts` oraz `app.json → extra.ad
 
 1. Build → **Firestore Database** → Create database
 2. Tryb: **production**
-3. Rules → wklej zawartość pliku `firestore.rules` z tego repozytorium → Publish
+3. Rules → wklej zawartość pliku `firestore.rules` z tego repozytorium → Publish  
+   (po każdej zmianie reguł w repozytorium trzeba je ponownie **Publish** w konsoli)
 
 ## 5. Pierwsze logowanie (Ty jako admin)
 
 1. Uruchom apkę (`npx expo start`)
-2. Zaloguj się e-mailem admina (link z maila; możesz też wkleić link w apce)
-3. W **Menu → Dostęp do aplikacji** dodawaj kierowców: imię i nazwisko + e-mail
+2. Zaloguj się: **imię i nazwisko** + e-mail admina (link z maila; możesz też wkleić link w apce)
+3. W **Menu → Dostęp do aplikacji** zatwierdzaj oczekujących albo dodawaj kierowców z góry
 4. Dopiero potem wypuszczaj update kierowcom
 
 ## 6. Jak loguje się kierowca
 
-1. Wpisuje e-mail → **Wyślij link logowania**
+1. Wpisuje **imię i nazwisko** + e-mail → **Wyślij link logowania**
 2. Otwiera maila → klika link **albo** kopiuje link i wkleja w apce
-3. Jeśli e-mail jest na liście i status **Aktywny** → wchodzi do aplikacji
-4. Jeśli nie ma dostępu / jest wyłączony → ekran „Brak dostępu”
+3. Po pierwszym logowaniu konto jest **Oczekujące** → ekran „Oczekiwanie na dostęp”
+4. Admin zatwierdza w Menu → Dostęp do aplikacji
+5. Kierowca klika **Sprawdź ponownie** (albo loguje się ponownie) → wchodzi do aplikacji
+6. Jeśli konto jest **Wyłączone** → ekran „Brak dostępu”
 
 ## Uwagi
 

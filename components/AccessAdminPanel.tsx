@@ -14,10 +14,16 @@ import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAuthStyles } from '../styles/auth-styles';
 import { AccessUser } from '../types/access-user';
 import {
-  setAccessUserActive,
+  setAccessUserStatus,
   subscribeAccessUsers,
   upsertAccessUser,
 } from '../utils/access-users';
+
+function statusLabel(user: AccessUser): string {
+  if (user.status === 'pending') return 'Oczekuje';
+  if (user.status === 'disabled') return 'Wyłączony';
+  return 'Aktywny';
+}
 
 export function AccessAdminPanel() {
   const { colors } = useAppTheme();
@@ -44,6 +50,9 @@ export function AccessAdminPanel() {
     return unsub;
   }, []);
 
+  const pending = users.filter((u) => u.status === 'pending');
+  const approved = users.filter((u) => u.status !== 'pending');
+
   const onAdd = async () => {
     setError(null);
     const name = displayName.trim();
@@ -58,7 +67,7 @@ export function AccessAdminPanel() {
     }
     setBusy(true);
     try {
-      await upsertAccessUser({ email: mail, displayName: name, active: true });
+      await upsertAccessUser({ email: mail, displayName: name, status: 'active' });
       setDisplayName('');
       setEmail('');
     } catch (err) {
@@ -68,22 +77,59 @@ export function AccessAdminPanel() {
     }
   };
 
+  const approve = (user: AccessUser) => {
+    Alert.alert('Zatwierdź dostęp', `Przyznać dostęp dla ${user.displayName}?`, [
+      { text: 'Anuluj', style: 'cancel' },
+      {
+        text: 'Zatwierdź',
+        onPress: () => {
+          void (async () => {
+            try {
+              await setAccessUserStatus(user.email, 'active');
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Nie udało się zatwierdzić.');
+            }
+          })();
+        },
+      },
+    ]);
+  };
+
+  const rejectPending = (user: AccessUser) => {
+    Alert.alert('Odrzuć zgłoszenie', `Odrzucić dostęp dla ${user.displayName}?`, [
+      { text: 'Anuluj', style: 'cancel' },
+      {
+        text: 'Odrzuć',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            try {
+              await setAccessUserStatus(user.email, 'disabled');
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Nie udało się odrzucić.');
+            }
+          })();
+        },
+      },
+    ]);
+  };
+
   const toggleActive = (user: AccessUser) => {
-    const nextActive = !user.active;
+    const nextStatus = user.status === 'active' ? 'disabled' : 'active';
     Alert.alert(
-      nextActive ? 'Włącz dostęp' : 'Wyłącz dostęp',
-      nextActive
+      nextStatus === 'active' ? 'Włącz dostęp' : 'Wyłącz dostęp',
+      nextStatus === 'active'
         ? `Przywrócić dostęp dla ${user.displayName}?`
         : `Wyłączyć dostęp dla ${user.displayName}?`,
       [
         { text: 'Anuluj', style: 'cancel' },
         {
-          text: nextActive ? 'Włącz' : 'Wyłącz',
-          style: nextActive ? 'default' : 'destructive',
+          text: nextStatus === 'active' ? 'Włącz' : 'Wyłącz',
+          style: nextStatus === 'active' ? 'default' : 'destructive',
           onPress: () => {
             void (async () => {
               try {
-                await setAccessUserActive(user.email, nextActive);
+                await setAccessUserStatus(user.email, nextStatus);
               } catch (err) {
                 setError(err instanceof Error ? err.message : 'Nie udało się zmienić dostępu.');
               }
@@ -94,10 +140,62 @@ export function AccessAdminPanel() {
     );
   };
 
+  const renderUserRow = (user: AccessUser, mode: 'pending' | 'list') => (
+    <View key={user.id} style={styles.userRow}>
+      <View style={styles.userBody}>
+        <Text style={styles.userName}>{user.displayName || 'Bez nazwy'}</Text>
+        <Text style={styles.userEmail}>{user.email}</Text>
+        <View
+          style={[
+            styles.chip,
+            user.status === 'active'
+              ? styles.chipActive
+              : user.status === 'pending'
+                ? { backgroundColor: colors.warningBg }
+                : styles.chipInactive,
+            { marginTop: 6 },
+          ]}>
+          <Text
+            style={[
+              styles.chipText,
+              user.status === 'active'
+                ? styles.chipTextActive
+                : user.status === 'pending'
+                  ? { color: colors.warningText }
+                  : styles.chipTextInactive,
+            ]}>
+            {statusLabel(user)}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.rowActions}>
+        {mode === 'pending' ? (
+          <>
+            <TouchableOpacity onPress={() => approve(user)} accessibilityRole="button">
+              <Text style={styles.actionTextEnable}>Zatwierdź</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => rejectPending(user)} accessibilityRole="button">
+              <Text style={styles.actionText}>Odrzuć</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <TouchableOpacity onPress={() => toggleActive(user)} accessibilityRole="button">
+            <Text style={user.status === 'active' ? styles.actionText : styles.actionTextEnable}>
+              {user.status === 'active' ? 'Wyłącz' : 'Włącz'}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
       <View style={styles.card}>
-        <Text style={styles.title}>Dodaj dostęp</Text>
+        <Text style={styles.title}>Dodaj dostęp od razu</Text>
+        <Text style={styles.subtitle}>
+          Możesz też wcześniej dodać kierowcę — wtedy nie będzie czekał na liście oczekujących.
+        </Text>
         <View style={styles.fieldBlock}>
           <Text style={styles.label}>Imię i nazwisko</Text>
           <TextInput
@@ -137,33 +235,20 @@ export function AccessAdminPanel() {
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
       </View>
 
-      <Text style={styles.sectionLabel}>Użytkownicy z dostępem ({users.length})</Text>
-
+      <Text style={styles.sectionLabel}>Oczekujący na zatwierdzenie ({pending.length})</Text>
       {loading ? (
         <ActivityIndicator color={colors.accent} style={{ marginTop: 16 }} />
-      ) : users.length === 0 ? (
-        <Text style={styles.infoText}>Brak osób na liście. Dodaj pierwszego kierowcę powyżej.</Text>
+      ) : pending.length === 0 ? (
+        <Text style={styles.infoText}>Brak oczekujących zgłoszeń.</Text>
       ) : (
-        users.map((user) => (
-          <View key={user.id} style={styles.userRow}>
-            <View style={styles.userBody}>
-              <Text style={styles.userName}>{user.displayName || 'Bez nazwy'}</Text>
-              <Text style={styles.userEmail}>{user.email}</Text>
-              <View style={[styles.chip, user.active ? styles.chipActive : styles.chipInactive, { marginTop: 6 }]}>
-                <Text style={[styles.chipText, user.active ? styles.chipTextActive : styles.chipTextInactive]}>
-                  {user.active ? 'Aktywny' : 'Wyłączony'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.rowActions}>
-              <TouchableOpacity onPress={() => toggleActive(user)} accessibilityRole="button">
-                <Text style={user.active ? styles.actionText : styles.actionTextEnable}>
-                  {user.active ? 'Wyłącz' : 'Włącz'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))
+        pending.map((user) => renderUserRow(user, 'pending'))
+      )}
+
+      <Text style={styles.sectionLabel}>Użytkownicy ({approved.length})</Text>
+      {!loading && approved.length === 0 ? (
+        <Text style={styles.infoText}>Brak zatwierdzonych lub wyłączonych kont.</Text>
+      ) : (
+        approved.map((user) => renderUserRow(user, 'list'))
       )}
 
       <Text style={styles.footerNote}>Tylko admin widzi ten ekran.</Text>

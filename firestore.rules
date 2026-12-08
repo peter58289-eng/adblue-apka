@@ -13,16 +13,43 @@ service cloud.firestore {
       return signedIn() && normalizedEmail() == 'peter58289@gmail.com';
     }
 
+    function isSelfEmail() {
+      return signedIn() && request.resource.data.email == normalizedEmail();
+    }
+
+    function wasSelfEmail() {
+      return signedIn() && resource.data.email == normalizedEmail();
+    }
+
     match /allowedUsers/{userId} {
-      // Zalogowany użytkownik czyta swój wpis; admin czyta całą listę.
       allow read: if isAdmin()
         || (signedIn() && resource.data.email == normalizedEmail());
 
-      // Tylko admin dodaje / zmienia dostęp.
+      // Admin: pełne zarządzanie listą.
       allow create, update: if isAdmin()
         && request.resource.data.email is string
         && request.resource.data.displayName is string
+        && request.resource.data.status is string
+        && request.resource.data.status in ['pending', 'active', 'disabled']
         && request.resource.data.active is bool;
+
+      // Nowy użytkownik: tylko własny wpis ze statusem pending.
+      allow create: if !isAdmin()
+        && isSelfEmail()
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.status == 'pending'
+        && request.resource.data.active == false;
+
+      // Oczekujący może poprawić swoje imię i nazwisko (nadal pending).
+      allow update: if !isAdmin()
+        && wasSelfEmail()
+        && isSelfEmail()
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.active == false
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0;
 
       allow delete: if isAdmin();
     }

@@ -292,7 +292,7 @@ export function AppMenu({
             <Ionicons name="people-outline" size={22} color={colors.accent} style={styles.menuLinkIconWrap} />
             <View style={styles.menuLinkBody}>
               <Text style={styles.menuLinkTitle}>Dostęp do aplikacji</Text>
-              <Text style={styles.menuLinkHint}>Imię, e-mail, włącz / wyłącz</Text>
+              <Text style={styles.menuLinkHint}>Oczekujący, zatwierdzanie, włącz / wyłącz</Text>
             </View>
             <Text style={styles.menuLinkChevron}>›</Text>
           </TouchableOpacity>

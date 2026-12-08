@@ -10,18 +10,30 @@ export function AccessDeniedScreen() {
   const styles = useMemo(() => createAuthStyles(colors), [colors]);
   const { email, access, signOut, refreshAccess, accessLoading } = useAuth();
 
-  const reason =
-    access && !access.active
+  const isPending = access?.status === 'pending';
+  const isDisabled = access?.status === 'disabled';
+
+  const title = isPending ? 'Oczekiwanie na dostęp' : 'Brak dostępu';
+  const reason = isPending
+    ? 'Twoje zgłoszenie trafiło do administratora. Jak zatwierdzi dostęp, wejdź ponownie lub kliknij „Sprawdź ponownie”.'
+    : isDisabled
       ? 'Twoje konto jest wyłączone przez administratora.'
-      : 'Ten e-mail nie ma jeszcze dostępu. Poproś administratora o dodanie Cię na listę.';
+      : 'Nie udało się potwierdzić dostępu. Spróbuj zalogować się ponownie z imieniem, nazwiskiem i e-mailem.';
 
   return (
     <View style={styles.screen}>
       <View style={styles.card}>
         <Text style={styles.brand}>MyAdBlue Asystent</Text>
-        <Text style={styles.title}>Brak dostępu</Text>
+        <Text style={styles.title}>{title}</Text>
         <Text style={styles.subtitle}>{reason}</Text>
-        {email ? <Text style={styles.infoText}>Zalogowano jako: {email}</Text> : null}
+        {access?.displayName ? (
+          <Text style={styles.infoText}>
+            {access.displayName}
+            {email ? ` · ${email}` : ''}
+          </Text>
+        ) : email ? (
+          <Text style={styles.infoText}>Zalogowano jako: {email}</Text>
+        ) : null}
 
         <TouchableOpacity
           style={styles.primaryBtn}
