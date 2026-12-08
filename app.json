@@ -29,7 +29,6 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "queries": [
         {
@@ -79,7 +78,9 @@
           "locationWhenInUsePermission": "Lokalizacja do adresów rozładunku, mapy trasy i miejsc tankowania."
         }
       ],
-      "expo-document-picker"
+      "expo-document-picker",
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "extra": {
       "googleMapsApiKey": "AIzaSyD-8W-3LmNau26msQkKvrJOz8qwwPIVHDI",

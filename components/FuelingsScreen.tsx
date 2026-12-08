@@ -629,7 +629,7 @@ export function FuelingsScreen() {
         animationType="fade"
         onRequestClose={() => setVehicleMenuOpen(false)}>
         <View style={styles.vehicleModalBackdrop}>
-          <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setVehicleMenuOpen(false)} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setVehicleMenuOpen(false)} />
           <View style={styles.vehicleModalCard}>
             <Text style={styles.vehicleModalTitle}>Wybierz samochód</Text>
             <ScrollView style={styles.vehicleModalList} keyboardShouldPersistTaps="handled">
