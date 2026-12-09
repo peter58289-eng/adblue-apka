@@ -1,8 +1,8 @@
 # Wdrożenie MyAdBlue Asystent (APK)
 
-Ta wersja (**1.1.2**) zastępuje starą instalację na telefonie — ten sam pakiet `com.piotrsz.adblueapka`, więc Android zaktualizuje aplikację (dane lokalne zostają).
+Ta wersja (**1.1.3**) zastępuje starą instalację na telefonie — ten sam pakiet `com.piotrsz.adblueapka`.
 
-> **Uwaga (Expo 58 + mapy):** release APK potrafił się zamykać zaraz po splashu (WorkManager/R8). Od 1.1.2 minify R8 jest wyłączone, a initializer WorkManager usunięty z Android Startup. Po buildzie na ekranie logowania musi być widać **Wersja 1.1.2**.
+> **Ważne:** EAS ma `appVersionSource: local`. Po instalacji w Ustawieniach Androida → Aplikacje → MyAdBlue musi być **1.1.3**. Jeśli nadal widać **1.1.0**, zainstalowałeś stary APK — skasuj pliki z Pobrań i użyj wyłącznie świeżego linku z EAS.
 
 ## Przed buildem (Firebase)
 

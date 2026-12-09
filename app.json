@@ -2,7 +2,7 @@
   "expo": {
     "name": "MyAdBlue Asystent",
     "slug": "adblue-apka",
-    "version": "1.1.2",
+    "version": "1.1.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "adblueapka",
@@ -47,6 +47,7 @@
         "android.permission.ACCESS_FINE_LOCATION"
       ],
       "package": "com.piotrsz.adblueapka",
+      "versionCode": 13,
       "config": {
         "googleMaps": {
           "apiKey": "AIzaSyDb4tnIcBghP1OBAdgda_C8uOHd79pguN0"
@@ -85,10 +86,13 @@
         "expo-build-properties",
         {
           "android": {
-            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }"
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }\n-keep class androidx.work.impl.** { *; }\n-keep class androidx.room.** { *; }"
           }
         }
-      ]
+      ],
+      "./plugins/with-disable-workmanager-init.js"
     ],
     "extra": {
       "googleMapsApiKey": "AIzaSyD-8W-3LmNau26msQkKvrJOz8qwwPIVHDI",

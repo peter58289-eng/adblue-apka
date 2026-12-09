@@ -15,7 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAuthStyles } from '../styles/auth-styles';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '?';
+const APP_VERSION = Constants.expoConfig?.version ?? '1.1.3';
 
 export function LoginScreen() {
   const { colors } = useAppTheme();
@@ -157,6 +157,9 @@ export function LoginScreen() {
           )}
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          <Text style={[styles.footerNote, { marginTop: 16, textAlign: 'center' }]}>
+            Wersja {APP_VERSION}
+          </Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
