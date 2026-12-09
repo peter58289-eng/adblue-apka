@@ -59,12 +59,9 @@ Admin: `peter58289@gmail.com` (plik `config/auth.ts` oraz `app.json → extra.ad
 5. Kierowca klika **Sprawdź ponownie** (albo loguje się ponownie) → wchodzi do aplikacji
 6. Jeśli konto jest **Wyłączone** → ekran „Brak dostępu”
 
-## 7. Storage (APK w aplikacji do wysyłki)
+## 7. Rozsyłanie APK
 
-1. Build → **Storage** → Get started → tryb produkcyjny
-2. Rules → wklej `storage.rules` z repozytorium → **Publish**
-3. W apce (admin): **Dostęp do aplikacji → Wgraj najnowszy APK do aplikacji**
-4. Potem **Wyślij aplikację (APK)** działa jednym kliknięciem (WhatsApp / e-mail / Messenger)
+APK wysyłasz **osobno** (e-mail / WhatsApp / Messenger). W aplikacji admin tylko dodaje dostęp (imię, nazwisko, e-mail) i zarządza listą użytkowników.
 
 ## Uwagi
 
