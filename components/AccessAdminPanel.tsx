@@ -93,7 +93,9 @@ export function AccessAdminPanel() {
       await refreshApkStatus();
       Alert.alert('Gotowe', 'Najnowszy APK jest już w aplikacji. Możesz go wysyłać jednym kliknięciem.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Nie udało się wgrać APK.');
+      const message = err instanceof Error ? err.message : 'Nie udało się wgrać APK.';
+      setError(message);
+      Alert.alert('Wgrywanie APK', message);
     } finally {
       setShareBusy(false);
     }

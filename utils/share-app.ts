@@ -3,10 +3,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
-import { getDownloadURL, getMetadata, ref, uploadBytes } from 'firebase/storage';
+import { getDownloadURL, getMetadata, ref } from 'firebase/storage';
 import { Platform, Share } from 'react-native';
 
-import { getFirebaseStorage } from './firebase';
+import { getFirebaseAuth, getFirebaseConfig, getFirebaseStorage } from './firebase';
 
 export const APP_APK_FILE_NAME = 'MyAdBlue-Asystent.apk';
 export const APP_APK_STORAGE_PATH = `releases/${APP_APK_FILE_NAME}`;
@@ -65,6 +65,47 @@ export async function getSavedApkRef(): Promise<SavedApkRef | null> {
   return getLocalApkIfPresent();
 }
 
+/**
+ * Wgraj duży plik APK bez ładowania całości do pamięci JS
+ * (fetch+blob+uploadBytes potrafiło zabijać aplikację na telefonie).
+ */
+async function uploadApkFileToStorage(localUri: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Musisz być zalogowany jako administrator.');
+  }
+  const token = await user.getIdToken();
+  const bucket = getFirebaseConfig()?.storageBucket;
+  if (!bucket) {
+    throw new Error('Brak storageBucket w konfiguracji Firebase.');
+  }
+
+  const uploadUrl =
+    `https://firebasestorage.googleapis.com/v0/b/${bucket}/o` +
+    `?uploadType=media&name=${encodeURIComponent(APP_APK_STORAGE_PATH)}`;
+
+  const result = await FileSystem.uploadAsync(uploadUrl, localUri, {
+    httpMethod: 'POST',
+    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/vnd.android.package-archive',
+    },
+  });
+
+  if (result.status < 200 || result.status >= 300) {
+    let detail = (result.body ?? '').slice(0, 280);
+    try {
+      const parsed = JSON.parse(result.body) as { error?: { message?: string } };
+      detail = parsed.error?.message || detail;
+    } catch {
+      // zostaw raw body
+    }
+    throw new Error(`Nie udało się wgrać APK do chmury (${result.status}). ${detail}`);
+  }
+}
+
 /** Admin: wybierz APK z telefonu i wgraj do aplikacji (Firebase Storage). */
 export async function uploadApkIntoApp(): Promise<SavedApkRef> {
   const result = await DocumentPicker.getDocumentAsync({
@@ -81,21 +122,23 @@ export async function uploadApkIntoApp(): Promise<SavedApkRef> {
   }
 
   const asset = result.assets[0];
-  const response = await fetch(asset.uri);
-  const blob = await response.blob();
-  const storageRef = ref(getFirebaseStorage(), APP_APK_STORAGE_PATH);
-  await uploadBytes(storageRef, blob, {
-    contentType: 'application/vnd.android.package-archive',
-    customMetadata: {
-      originalName: asset.name || APP_APK_FILE_NAME,
-    },
-  });
+  const info = await FileSystem.getInfoAsync(asset.uri);
+  if (!info.exists) {
+    throw new Error('Nie znaleziono wybranego pliku APK.');
+  }
+  const size = 'size' in info && typeof info.size === 'number' ? info.size : 0;
+  if (size > 180 * 1024 * 1024) {
+    throw new Error('Plik APK jest za duży (limit ok. 180 MB).');
+  }
+
+  await uploadApkFileToStorage(asset.uri);
 
   await ensureReleaseDir();
   const dest = localApkPath();
   await FileSystem.deleteAsync(dest, { idempotent: true });
   await FileSystem.copyAsync({ from: asset.uri, to: dest });
 
+  const storageRef = ref(getFirebaseStorage(), APP_APK_STORAGE_PATH);
   const meta = await getMetadata(storageRef);
   const updatedAt = meta.updated || new Date().toISOString();
   await AsyncStorage.setItem(LOCAL_VERSION_KEY, updatedAt);
