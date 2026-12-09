@@ -250,7 +250,7 @@ export function AccessAdminPanel() {
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
       <View style={styles.card}>
-        <Text style={styles.title}>Dodaj dostęp</Text>
+        <Text style={styles.title}>Dodaj dostęp od razu</Text>
         <Text style={styles.subtitle}>
           Gdy ktoś prześle Ci imię, nazwisko i e-mail — wpisz je tutaj. Dostęp będzie od razu
           aktywny. Aplikację (APK) wyślij osobno mailem lub komunikatorem.
