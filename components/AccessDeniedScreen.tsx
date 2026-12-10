@@ -15,10 +15,10 @@ export function AccessDeniedScreen() {
 
   const title = isPending ? 'Oczekiwanie na dostęp' : 'Brak dostępu';
   const reason = isPending
-    ? 'Twoje zgłoszenie trafiło do administratora. Jak zatwierdzi dostęp, wejdź ponownie lub kliknij „Sprawdź ponownie”.'
+    ? 'Twoje zgłoszenie trafiło do administratora. Gdy zatwierdzi dostęp, wejdziesz automatycznie — możesz też kliknąć „Sprawdź ponownie”.'
     : isDisabled
-      ? 'Twoje konto jest wyłączone przez administratora.'
-      : 'Nie udało się potwierdzić dostępu. Spróbuj zalogować się ponownie z imieniem, nazwiskiem i e-mailem.';
+      ? 'Twoje konto jest wyłączone przez administratora. Dostęp został odcięty na żywo.'
+      : 'Nie udało się potwierdzić dostępu. Spróbuj zalogować się ponownie.';
 
   return (
     <View style={styles.screen}>

@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -15,27 +16,35 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import { createAuthStyles } from '../styles/auth-styles';
 
-const APP_VERSION = Constants.expoConfig?.version ?? '1.1.3';
+const APP_VERSION = Constants.expoConfig?.version ?? '1.2.0';
+
+type Mode = 'login' | 'register';
 
 export function LoginScreen() {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createAuthStyles(colors), [colors]);
-  const { sendLoginLink, completeLoginWithLink, linkSentTo, error, clearError } = useAuth();
+  const { register, signIn, resetPassword, error, clearError } = useAuth();
 
+  const [mode, setMode] = useState<Mode>('login');
   const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState(linkSentTo ?? '');
-  const [link, setLink] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [showPaste, setShowPaste] = useState(Boolean(linkSentTo));
 
-  const canSend = displayName.trim().length >= 2 && email.trim().includes('@');
+  const canSubmit =
+    email.trim().includes('@') &&
+    password.length >= 6 &&
+    (mode === 'login' || displayName.trim().length >= 2);
 
-  const onSend = async () => {
+  const onSubmit = async () => {
     clearError();
     setBusy(true);
     try {
-      await sendLoginLink(email, displayName);
-      setShowPaste(true);
+      if (mode === 'register') {
+        await register(email, password, displayName);
+      } else {
+        await signIn(email, password);
+      }
     } catch {
       // error mapped in context
     } finally {
@@ -43,11 +52,19 @@ export function LoginScreen() {
     }
   };
 
-  const onComplete = async () => {
+  const onForgotPassword = async () => {
     clearError();
+    if (!email.trim().includes('@')) {
+      Alert.alert('Reset hasła', 'Najpierw wpisz adres e-mail w polu powyżej.');
+      return;
+    }
     setBusy(true);
     try {
-      await completeLoginWithLink(email || linkSentTo || '', displayName, link);
+      await resetPassword(email);
+      Alert.alert(
+        'Sprawdź skrzynkę',
+        `Wysłaliśmy link do resetu hasła na ${email.trim().toLowerCase()}.`,
+      );
     } catch {
       // error mapped in context
     } finally {
@@ -64,26 +81,28 @@ export function LoginScreen() {
         contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         <View style={styles.card}>
           <Text style={styles.brand}>MyAdBlue Asystent</Text>
-          <Text style={styles.title}>Logowanie</Text>
+          <Text style={styles.title}>{mode === 'login' ? 'Logowanie' : 'Rejestracja'}</Text>
           <Text style={styles.subtitle}>
-            Podaj imię i nazwisko oraz e-mail. Wyślemy link do logowania — bez hasła. Po
-            pierwszym logowaniu Twoje konto trafi do listy oczekujących, aż administrator je
-            zatwierdzi.
+            {mode === 'login'
+              ? 'Wpisz e-mail i hasło. Dostęp do aplikacji działa dopiero po zatwierdzeniu przez administratora.'
+              : 'Podaj imię i nazwisko, e-mail oraz hasło (min. 6 znaków). Po rejestracji konto czeka na zatwierdzenie.'}
           </Text>
 
-          <View style={styles.fieldBlock}>
-            <Text style={styles.label}>Imię i nazwisko</Text>
-            <TextInput
-              style={styles.input}
-              autoCapitalize="words"
-              autoCorrect={false}
-              placeholder="Jan Kowalski"
-              placeholderTextColor={colors.placeholder}
-              value={displayName}
-              onChangeText={setDisplayName}
-              editable={!busy}
-            />
-          </View>
+          {mode === 'register' ? (
+            <View style={styles.fieldBlock}>
+              <Text style={styles.label}>Imię i nazwisko</Text>
+              <TextInput
+                style={styles.input}
+                autoCapitalize="words"
+                autoCorrect={false}
+                placeholder="Jan Kowalski"
+                placeholderTextColor={colors.placeholder}
+                value={displayName}
+                onChangeText={setDisplayName}
+                editable={!busy}
+              />
+            </View>
+          ) : null}
 
           <View style={styles.fieldBlock}>
             <Text style={styles.label}>E-mail</Text>
@@ -100,61 +119,57 @@ export function LoginScreen() {
             />
           </View>
 
+          <View style={styles.fieldBlock}>
+            <Text style={styles.label}>Hasło</Text>
+            <TextInput
+              style={styles.input}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="Min. 6 znaków"
+              placeholderTextColor={colors.placeholder}
+              value={password}
+              onChangeText={setPassword}
+              editable={!busy}
+            />
+          </View>
+
           <TouchableOpacity
-            style={[styles.primaryBtn, (busy || !canSend) && styles.primaryBtnDisabled]}
-            onPress={() => void onSend()}
-            disabled={busy || !canSend}
+            style={[styles.primaryBtn, (busy || !canSubmit) && styles.primaryBtnDisabled]}
+            onPress={() => void onSubmit()}
+            disabled={busy || !canSubmit}
             accessibilityRole="button">
-            {busy && !showPaste ? (
+            {busy ? (
               <ActivityIndicator color={colors.textInverse} />
             ) : (
               <Text style={styles.primaryBtnText}>
-                {linkSentTo ? 'Wyślij link ponownie' : 'Wyślij link logowania'}
+                {mode === 'login' ? 'Zaloguj' : 'Zarejestruj'}
               </Text>
             )}
           </TouchableOpacity>
 
-          {linkSentTo ? (
-            <Text style={styles.infoText}>
-              Link wysłany na {linkSentTo}. Otwórz go na tym telefonie albo skopiuj z maila i wklej
-              poniżej.
-            </Text>
+          {mode === 'login' ? (
+            <TouchableOpacity
+              style={styles.secondaryBtn}
+              onPress={() => void onForgotPassword()}
+              disabled={busy}
+              accessibilityRole="button">
+              <Text style={styles.secondaryBtnText}>Nie pamiętam hasła</Text>
+            </TouchableOpacity>
           ) : null}
 
-          {showPaste || linkSentTo ? (
-            <View style={styles.fieldBlock}>
-              <Text style={styles.label}>Wklej link z e-maila</Text>
-              <TextInput
-                style={[styles.input, { minHeight: 88, textAlignVertical: 'top' }]}
-                multiline
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="https://..."
-                placeholderTextColor={colors.placeholder}
-                value={link}
-                onChangeText={setLink}
-                editable={!busy}
-              />
-              <TouchableOpacity
-                style={[
-                  styles.primaryBtn,
-                  (busy || !link.trim() || !canSend) && styles.primaryBtnDisabled,
-                ]}
-                onPress={() => void onComplete()}
-                disabled={busy || !link.trim() || !canSend}
-                accessibilityRole="button">
-                {busy ? (
-                  <ActivityIndicator color={colors.textInverse} />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Zaloguj linkiem</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <TouchableOpacity style={styles.secondaryBtn} onPress={() => setShowPaste(true)}>
-              <Text style={styles.secondaryBtnText}>Mam już link — wklej</Text>
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            onPress={() => {
+              clearError();
+              setMode(mode === 'login' ? 'register' : 'login');
+            }}
+            disabled={busy}
+            accessibilityRole="button">
+            <Text style={styles.secondaryBtnText}>
+              {mode === 'login' ? 'Nie mam konta — rejestracja' : 'Mam już konto — logowanie'}
+            </Text>
+          </TouchableOpacity>
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <Text style={[styles.footerNote, { marginTop: 16, textAlign: 'center' }]}>

@@ -1,12 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Linking from 'expo-linking';
 import {
   User,
-  isSignInWithEmailLink,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  sendSignInLinkToEmail,
-  signInWithEmailLink,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut as firebaseSignOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   ReactNode,
@@ -19,16 +19,14 @@ import {
 } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 
-import {
-  ADMIN_EMAIL,
-  EMAIL_FOR_LINK_KEY,
-  NAME_FOR_LINK_KEY,
-  isAdminEmail,
-  normalizeEmail,
-} from '../config/auth';
+import { ADMIN_EMAIL, DISPLAY_NAME_KEY, isAdminEmail, normalizeEmail } from '../config/auth';
 import { AccessUser } from '../types/access-user';
-import { syncAccessAfterLogin, touchLastSeen } from '../utils/access-users';
-import { getFirebaseAuth, getFirebaseConfig, isFirebaseConfigured } from '../utils/firebase';
+import {
+  subscribeAccessUser,
+  syncAccessAfterLogin,
+  touchLastSeen,
+} from '../utils/access-users';
+import { getFirebaseAuth, isFirebaseConfigured } from '../utils/firebase';
 
 type AuthStatus = 'loading' | 'needs_config' | 'signed_out' | 'signed_in';
 
@@ -40,11 +38,11 @@ type AuthContextValue = {
   access: AccessUser | null;
   accessLoading: boolean;
   hasAppAccess: boolean;
-  linkSentTo: string | null;
   error: string | null;
   clearError: () => void;
-  sendLoginLink: (email: string, displayName: string) => Promise<void>;
-  completeLoginWithLink: (email: string, displayName: string, link: string) => Promise<void>;
+  register: (email: string, password: string, displayName: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshAccess: () => Promise<void>;
 };
@@ -57,12 +55,18 @@ function mapAuthError(error: unknown): string {
   switch (code) {
     case 'auth/invalid-email':
       return 'Nieprawidłowy adres e-mail.';
-    case 'auth/invalid-action-code':
-      return 'Link jest nieprawidłowy lub wygasł. Wyślij nowy.';
-    case 'auth/expired-action-code':
-      return 'Link wygasł. Wyślij nowy.';
-    case 'auth/missing-email':
-      return 'Podaj e-mail, na który wysłano link.';
+    case 'auth/missing-password':
+      return 'Podaj hasło.';
+    case 'auth/weak-password':
+      return 'Hasło jest za słabe (min. 6 znaków).';
+    case 'auth/email-already-in-use':
+      return 'Ten e-mail ma już konto — zaloguj się hasłem.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'Błędny e-mail lub hasło.';
+    case 'auth/too-many-requests':
+      return 'Za dużo prób. Poczekaj chwilę i spróbuj ponownie.';
     case 'auth/network-request-failed':
       return 'Brak połączenia z internetem.';
     case 'auth/quota-exceeded':
@@ -74,17 +78,6 @@ function mapAuthError(error: unknown): string {
   }
 }
 
-async function finishEmailLinkSignIn(email: string, link: string): Promise<void> {
-  const auth = getFirebaseAuth();
-  if (!isSignInWithEmailLink(auth, link)) {
-    throw Object.assign(new Error('To nie jest poprawny link logowania.'), {
-      code: 'auth/invalid-action-code',
-    });
-  }
-  await signInWithEmailLink(auth, normalizeEmail(email), link);
-  await AsyncStorage.removeItem(EMAIL_FOR_LINK_KEY);
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>(() =>
     isFirebaseConfigured() ? 'loading' : 'needs_config',
@@ -92,7 +85,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [access, setAccess] = useState<AccessUser | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
-  const [linkSentTo, setLinkSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refreshAccess = useCallback(async () => {
@@ -104,12 +96,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessLoading(true);
     try {
       const email = normalizeEmail(current.email);
-      const storedName = ((await AsyncStorage.getItem(NAME_FOR_LINK_KEY)) ?? '').trim();
+      const storedName = ((await AsyncStorage.getItem(DISPLAY_NAME_KEY)) ?? '').trim();
       const displayName = storedName || current.displayName || '';
       const record = await syncAccessAfterLogin(email, displayName);
       setAccess(record);
       if (record.status === 'active' || record.status === 'disabled') {
-        await AsyncStorage.removeItem(NAME_FOR_LINK_KEY);
+        await AsyncStorage.removeItem(DISPLAY_NAME_KEY);
       }
     } catch (err) {
       setError(mapAuthError(err));
@@ -133,15 +125,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return unsub;
   }, []);
 
+  // Sync + nasłuchiwanie statusu dostępu na żywo.
   useEffect(() => {
     if (status !== 'signed_in' || !user?.email) {
       setAccess(null);
       setAccessLoading(false);
       return;
     }
+
+    const email = normalizeEmail(user.email);
+    let unsub: (() => void) | undefined;
+    let cancelled = false;
+
     setAccessLoading(true);
-    void refreshAccess();
-  }, [status, user?.email, refreshAccess]);
+
+    void (async () => {
+      try {
+        const storedName = ((await AsyncStorage.getItem(DISPLAY_NAME_KEY)) ?? '').trim();
+        const displayName = storedName || user.displayName || '';
+        const record = await syncAccessAfterLogin(email, displayName);
+        if (cancelled) return;
+        setAccess(record);
+        if (record.status === 'active' || record.status === 'disabled') {
+          await AsyncStorage.removeItem(DISPLAY_NAME_KEY);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(mapAuthError(err));
+          setAccess(null);
+          setAccessLoading(false);
+        }
+        return;
+      }
+
+      if (cancelled) return;
+
+      unsub = subscribeAccessUser(
+        email,
+        (next) => {
+          setAccess(next);
+          setAccessLoading(false);
+        },
+        (err) => {
+          setError(mapAuthError(err));
+          setAccessLoading(false);
+        },
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [status, user?.email, user?.displayName]);
 
   // Oznacz „ostatnio używał” po wejściu do apki i po powrocie z tła.
   useEffect(() => {
@@ -163,37 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [status, user?.email]);
 
-  useEffect(() => {
-    if (!isFirebaseConfigured()) return;
-
-    const handleUrl = async (url: string | null) => {
-      if (!url) return;
-      try {
-        const auth = getFirebaseAuth();
-        if (!isSignInWithEmailLink(auth, url)) return;
-        const stored = (await AsyncStorage.getItem(EMAIL_FOR_LINK_KEY)) ?? '';
-        if (!stored) {
-          setError('Otwórz aplikację, wpisz imię, nazwisko i e-mail, a potem wklej link z wiadomości.');
-          setLinkSentTo(null);
-          setStatus((s) => (s === 'signed_in' ? s : 'signed_out'));
-          return;
-        }
-        await finishEmailLinkSignIn(stored, url);
-        setLinkSentTo(null);
-        setError(null);
-      } catch (err) {
-        setError(mapAuthError(err));
-      }
-    };
-
-    void Linking.getInitialURL().then((url) => void handleUrl(url));
-    const sub = Linking.addEventListener('url', ({ url }) => {
-      void handleUrl(url);
-    });
-    return () => sub.remove();
-  }, []);
-
-  const sendLoginLink = useCallback(async (rawEmail: string, rawName: string) => {
+  const register = useCallback(async (rawEmail: string, password: string, rawName: string) => {
     setError(null);
     const displayName = rawName.trim();
     const email = normalizeEmail(rawEmail);
@@ -205,70 +211,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setError('Podaj prawidłowy adres e-mail.');
       throw new Error('invalid-email');
     }
-
-    const config = getFirebaseConfig();
-    if (!config) {
-      setError('Firebase nie jest skonfigurowany.');
-      throw new Error('needs-config');
+    if (password.length < 6) {
+      setError('Hasło musi mieć co najmniej 6 znaków.');
+      throw new Error('weak-password');
     }
 
     try {
       const auth = getFirebaseAuth();
-      await AsyncStorage.setItem(EMAIL_FOR_LINK_KEY, email);
-      await AsyncStorage.setItem(NAME_FOR_LINK_KEY, displayName);
-      await sendSignInLinkToEmail(auth, email, {
-        url: `https://${config.authDomain}`,
-        handleCodeInApp: true,
-        iOS: { bundleId: 'com.piotrsz.adblueapka' },
-        android: {
-          packageName: 'com.piotrsz.adblueapka',
-          installApp: true,
-          minimumVersion: '1',
-        },
-      });
-      setLinkSentTo(email);
+      await AsyncStorage.setItem(DISPLAY_NAME_KEY, displayName);
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName });
     } catch (err) {
       setError(mapAuthError(err));
       throw err;
     }
   }, []);
 
-  const completeLoginWithLink = useCallback(
-    async (rawEmail: string, rawName: string, link: string) => {
-      setError(null);
-      const displayName = rawName.trim();
-      const email = normalizeEmail(rawEmail);
-      if (displayName.length < 2) {
-        setError('Podaj imię i nazwisko.');
-        return;
-      }
-      if (!email) {
-        setError('Podaj e-mail, na który wysłano link.');
-        return;
-      }
-      if (!link.trim()) {
-        setError('Wklej link z wiadomości e-mail.');
-        return;
-      }
-      try {
-        await AsyncStorage.setItem(EMAIL_FOR_LINK_KEY, email);
-        await AsyncStorage.setItem(NAME_FOR_LINK_KEY, displayName);
-        await finishEmailLinkSignIn(email, link.trim());
-        setLinkSentTo(null);
-      } catch (err) {
-        setError(mapAuthError(err));
-        throw err;
-      }
-    },
-    [],
-  );
+  const signIn = useCallback(async (rawEmail: string, password: string) => {
+    setError(null);
+    const email = normalizeEmail(rawEmail);
+    if (!email.includes('@')) {
+      setError('Podaj prawidłowy adres e-mail.');
+      throw new Error('invalid-email');
+    }
+    if (!password) {
+      setError('Podaj hasło.');
+      throw new Error('missing-password');
+    }
+
+    try {
+      await signInWithEmailAndPassword(getFirebaseAuth(), email, password);
+    } catch (err) {
+      setError(mapAuthError(err));
+      throw err;
+    }
+  }, []);
+
+  const resetPassword = useCallback(async (rawEmail: string) => {
+    setError(null);
+    const email = normalizeEmail(rawEmail);
+    if (!email.includes('@')) {
+      setError('Podaj prawidłowy adres e-mail.');
+      throw new Error('invalid-email');
+    }
+    try {
+      await sendPasswordResetEmail(getFirebaseAuth(), email);
+    } catch (err) {
+      setError(mapAuthError(err));
+      throw err;
+    }
+  }, []);
 
   const signOut = useCallback(async () => {
     setError(null);
     await firebaseSignOut(getFirebaseAuth());
     setAccess(null);
-    setLinkSentTo(null);
-    await AsyncStorage.multiRemove([EMAIL_FOR_LINK_KEY, NAME_FOR_LINK_KEY]);
+    await AsyncStorage.removeItem(DISPLAY_NAME_KEY);
   }, []);
 
   const email = user?.email ? normalizeEmail(user.email) : null;
@@ -286,11 +284,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       access,
       accessLoading,
       hasAppAccess,
-      linkSentTo,
       error,
       clearError: () => setError(null),
-      sendLoginLink,
-      completeLoginWithLink,
+      register,
+      signIn,
+      resetPassword,
       signOut,
       refreshAccess,
     }),
@@ -302,10 +300,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       access,
       accessLoading,
       hasAppAccess,
-      linkSentTo,
       error,
-      sendLoginLink,
-      completeLoginWithLink,
+      register,
+      signIn,
+      resetPassword,
       signOut,
       refreshAccess,
     ],

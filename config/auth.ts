@@ -5,8 +5,8 @@ const EXTRA_ADMIN = (Constants.expoConfig?.extra as { adminEmail?: string } | un
 /** E-mail administratora — tylko to konto widzi ekran „Dostęp do aplikacji”. */
 export const ADMIN_EMAIL = (EXTRA_ADMIN?.trim() || 'peter58289@gmail.com').toLowerCase();
 
-export const EMAIL_FOR_LINK_KEY = 'adblue.auth.emailForLink';
-export const NAME_FOR_LINK_KEY = 'adblue.auth.nameForLink';
+/** Imię i nazwisko z rejestracji — używane przy pierwszym sync dostępu. */
+export const DISPLAY_NAME_KEY = 'adblue.auth.displayName';
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();

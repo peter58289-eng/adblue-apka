@@ -191,6 +191,26 @@ export function subscribeAccessUsers(
   );
 }
 
+/** Na żywo: status jednego użytkownika (do natychmiastowego odcięcia / zatwierdzenia). */
+export function subscribeAccessUser(
+  email: string,
+  onChange: (user: AccessUser | null) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const id = docIdForEmail(email);
+  return onSnapshot(
+    doc(getFirebaseDb(), COLLECTION, id),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      onChange(mapDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (err) => onError?.(err),
+  );
+}
+
 export async function ensureAdminAccessRecord(email: string, displayName: string): Promise<void> {
   const existing = await getAccessUser(email);
   if (existing) {
